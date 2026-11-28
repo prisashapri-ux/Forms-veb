@@ -9,7 +9,8 @@
 - После установки зависимостей из lockfile `npm test` прошёл (7/7), `npm run build` прошёл (97 файлов, `forma-c5905cf321`).
 - Проверены пять основных экранов и медиакарусель в локальном браузере. Live-версия старее; публикация отложена.
 - PAW-7 не менялась; правильная задача Forma заведена в Notion как PAW-10.
-# PAW-10 multiuser assessment — 2026-11-28
+
+## 2026-11-28 — PAW-10 multiuser architecture assessment
 
 - Добавлены архитектурный baseline, модель данных, security baseline, migration/sync design, free-tier cost notes и безопасный `.env.example`.
 - Это документы проектирования; код приложения, миграции и облачные ресурсы в этом этапе не менялись.
