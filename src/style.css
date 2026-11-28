@@ -610,6 +610,14 @@ body.chat-mode.kb .ai-composer { padding-bottom: 8px; }
 .gym-card b { font-size: 15px; line-height: 1.25; padding: 0 4px; overflow-wrap: anywhere; }
 .gym-card .small { padding: 0 4px; overflow-wrap: anywhere; }
 .gym-card .set { color: var(--teal); }
+.media-gallery { min-width: 0; overflow-x: auto; scroll-snap-type: x mandatory; overscroll-behavior-x: contain; -webkit-overflow-scrolling: touch; scrollbar-width: thin; border-radius: 16px; }
+.media-track { display: flex; width: 100%; }
+.media-slide { flex: 0 0 100%; min-width: 0; margin: 0; position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 16px; background: var(--card2); scroll-snap-align: start; }
+.media-slide img, .media-slide video { width: 100%; height: 100%; object-fit: contain; background: var(--card2); display: block; border-radius: 0; }
+.media-slide figcaption { position: absolute; left: 10px; bottom: 10px; padding: 5px 9px; border-radius: 999px; color: var(--fg); background: var(--material); backdrop-filter: blur(12px); font-size: 12px; line-height: 1.2; pointer-events: none; }
+.media-gallery.single { overflow: hidden; }
+.media-hint { margin: -7px 2px 0; color: var(--muted); font-size: 12px; text-align: center; }
+.media-gallery:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .gym-photo { width: 100%; max-height: 280px; object-fit: contain; background: #f1f1f1; border-radius: 14px; display: block; }
 .gym-found { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 600; }
 .gym-found svg { width: 20px; height: 20px; }
@@ -668,7 +676,7 @@ button.back-btn { border: 0; background: transparent; padding: 0; font: inherit;
 .ai-plan .btns { display: flex; flex-wrap: wrap; gap: 8px; }
 
 /* 3D-анимация техники в карточке упражнения */
-.ex-video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: #fff; }
+.ex-video { display: block; width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 16px; background: var(--card2); }
 
 /* Отметка подходов с экрана блокировки */
 .lock-card { display: flex; flex-direction: column; gap: 10px; }
