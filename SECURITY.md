@@ -1,27 +1,18 @@
-# Forma security baseline and controls
+# Forma staging security
 
-Status: baseline assessment and proposed controls; Supabase controls are not implemented.
-Date: 2026-11-28.
+## Verified controls
 
-## Current risks
+- Two synthetic accounts authenticated through Supabase. PostgREST verified owner reads and writes, cross-account read and update returning no rows, denied physical deletion and spoofed ownership, denied owner changes, and denied anonymous reads and RPC calls.
+- RLS runs with `auth.uid()`, explicit roles and owner predicates on all three public tables. Ordinary JWT user metadata has no authority. The API exposes no custom view or service key. An admission FK blocks records and receipts for users outside `forma_members`.
+- The browser vault uses AES-GCM with a random IV, per-vault salt and PBKDF2-SHA-256 (600,000 iterations). Project and user IDs are associated data. The key and Auth tokens stay in memory. A newly signed-in account never opens another account's vault.
+- Legacy records remain untouched at the source. The cloud build requires the owner to select a backup file explicitly. An origin-wide legacy IndexedDB or localStorage record has no trustworthy owner field.
+- The browser bundle contains the publishable key and HTTPS API URL for staging. Scan for secret key patterns, JWT strings and the DeepSeek API host reported zero matches. A legacy DeepSeek key can be removed after confirmation. Its value is never read into the UI or used for an API request.
+- AI endpoint: unauthenticated 401, authenticated disabled-provider 503. It never calls a provider. No private files were uploaded and no bucket exists.
+- Security Advisor warned `auth_leaked_password_protection`; Supabase offers the check on Pro and above. Performance Advisor reported no findings. Synthetic passwords were generated randomly. [Supabase password security](https://supabase.com/docs/guides/auth/password-security)
 
-- The app has no user accounts or server-side isolation. Anyone using the same browser profile can access the same diary.
-- Diary state is stored locally in IndexedDB with a localStorage fallback. A same-origin script or browser-profile user can read it.
-- JSON backups are plaintext and contain measurements, workouts, food entries, and chat content. The DeepSeek key is deliberately excluded from backups, but is stored in localStorage today.
-- AI requests go directly from the browser to DeepSeek when the user supplies a key. No request was made during this task.
-- No Supabase project, public registration, test account, or cloud secret was created.
+## Before inviting users
 
-## Required controls before multiuser pilot
-
-1. Auth: private account provisioning; disable public signup; support password recovery under the available email limits; expiry, refresh, sign-out, and account deletion flows.
-2. Database: RLS enabled on every API-exposed table; owner check uses `(select auth.uid()) = user_id`; `UPDATE` has matching `USING` and `WITH CHECK`; no client role can change ownership.
-3. Relationships: child records include `user_id`; composite foreign keys enforce same-owner parent references. Exercise catalog is a separate read-only shared table.
-4. Database objects: review grants, views (`security_invoker` where applicable), triggers and function `EXECUTE` grants. Avoid `SECURITY DEFINER` unless narrowly justified and reviewed.
-5. Functions: JWT verification remains enabled; handler validates caller identity and payload sizes. Keep DeepSeek secret in project secrets, never in static assets, logs, or user tables. Rate-limit per user and disable upstream calls by default in tests.
-6. Storage: no bucket is planned yet. If retained chat images must sync, use a private bucket and owner-prefixed paths with Storage RLS; test direct unauthenticated and cross-owner object URLs.
-7. Browser: do not hydrate another user's IndexedDB cache; protect account switch and sign-out; do not rely on UI routing for authorization.
-8. Backups: validate imported JSON, preserve source data, preview counts, stage import and verify before completion. Clearly warn that downloaded files are sensitive and unencrypted unless an encryption format is implemented and reviewed.
-
-## Required evidence
-
-With two synthetic users, test direct PostgREST/API requests for read, insert, update, delete, forged owner IDs and cross-owner foreign keys. Also test unauthenticated access, account cache switching, private Storage URLs, AI function auth, function rate limits, and production bundle secret scanning. Run Supabase Security Advisors after applying migrations. No such test has been run because there is no local stack or approved hosted test project.
+- Turn off public Auth signup in the staging Dashboard and verify `disable_signup: true` at `/auth/v1/settings`. The last observation was `false`; Dashboard requested an interactive sign-in. Membership already blocks unadmitted Auth users at the data layer.
+- Verify invitations and email recovery using an approved route. Default SMTP sends up to two messages per hour only to project-team addresses. No invitations, recovery emails or paid SMTP were used. [Supabase Auth SMTP](https://supabase.com/docs/guides/auth/auth-smtp)
+- Provision the intended staging redirect allowlist, test expiry and recovery on real devices, and obtain explicit approval before deploying the source-only account deletion endpoint. Its risk is irreversible deletion through a privileged server credential.
+- Test browsers on shared devices and keep the legacy export on an owner-controlled origin. Encryption protects the vault after logout; an open, unlocked tab can read its own data.

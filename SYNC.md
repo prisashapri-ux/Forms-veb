@@ -1,23 +1,15 @@
-# Forma offline and device sync plan
+# Forma device and offline synchronization
 
-Status: not implemented. The current app is offline-local only; its state does not sync between devices.
+## Client behavior
 
-## Local model
+- Every cloud account owns one encrypted IndexedDB vault at the browser origin. The vault contains the server snapshot, last cursor, media retained on this device and the outbox. Writes are serialized, and the pending batch is saved before the network sends it.
+- An active session continues to accept diary changes without connectivity. A cold start or PWA reload requires online sign-in to unlock the vault. A recovered account needs its previous password to decrypt and re-key data already queued on that device.
+- Sync runs after edits and on startup, reconnect, foreground and manual request. An idle open tab pulls about once a minute. IndexedDB failures are surfaced; cloud mode has no plaintext fallback.
+- Logout flushes durable records, hides the diary and discards the active session. Pending changes stay encrypted for the same account.
 
-- Partition IndexedDB state, outbox and cache by Supabase `user.id`; anonymous/pre-login local data stays in a separate legacy namespace.
-- Persist a mutation and its outbox item atomically. Each operation has stable `mutation_id`, `entity_type`, `entity_id`, `base_version`, `operation`, and payload.
-- Show `local only`, `syncing`, `synced`, and `conflict/error` states. Never discard an unacknowledged mutation on timeout or sign-out.
+## Concurrent changes
 
-## Server model and reconciliation
-
-- Upserts are idempotent on `(user_id, id)`. Server mutations use expected `version`; stale versions return a conflict instead of last-write-wins replacement.
-- Separate sessions from exercise/set rows so one set edit does not overwrite unrelated changes. During an active workout, persist local changes immediately and sync each change idempotently.
-- Deletions create owner-scoped tombstones with a version; remote pulls apply tombstones before removing local cached rows.
-- Pull server updates using `(user_id, updated_at, id)` cursor with overlap and version dedupe; do not rely only on client clocks.
-- For simultaneous edits to the same scalar field, retain both versions and ask the user which to keep. Merge distinct set additions by stable IDs. Completed-session values should not be silently merged if the same set changed on two devices.
-- After connectivity returns, replay in order by parent dependency, retry transient errors with bounded backoff, and halt on auth/RLS/conflict errors for user action.
-- Sign-out locks the current cache immediately; unsynced state remains in that account namespace and can be resumed only after the same account authenticates.
-
-## Verification required
-
-Run two browser contexts for one account and another account against local Supabase; disconnect/reconnect; interrupt batches; repeat sends; exercise conflicts and tombstones; change accounts; verify no cache bleed; then install/update PWA and verify pending work survives reload. Realtime is not needed for the five-person pilot; foreground and reconnect sync is sufficient and cheaper.
+- Each operation covers a single diary record and includes a stable UUID plus the expected revision of the last version visible to the editor. Edits arriving while an earlier operation is in flight are retained separately until its acknowledgement.
+- Supabase records acknowledgements and a monotonically increasing cursor per owner. The database sends changed rows, including tombstones. Lost responses can be retried without duplicating changes.
+- Concurrent changes to the same record prompt a choice between the local and server version in Settings. A workout is the unit of conflict, including all its exercises and sets. Independent workouts, settings and other entries do not overwrite one another.
+- No Realtime subscriptions and no private media transfers are configured. Tombstones and operation receipts are retained for now. Define retention with evidence from pilot usage before purging them.
