@@ -9,3 +9,9 @@
 - После установки зависимостей из lockfile `npm test` прошёл (7/7), `npm run build` прошёл (97 файлов, `forma-c5905cf321`).
 - Проверены пять основных экранов и медиакарусель в локальном браузере. Live-версия старее; публикация отложена.
 - PAW-7 не менялась; правильная задача Forma заведена в Notion как PAW-10.
+# PAW-10 multiuser assessment — 2026-11-28
+
+- Добавлены архитектурный baseline, модель данных, security baseline, migration/sync design, free-tier cost notes и безопасный `.env.example`.
+- Это документы проектирования; код приложения, миграции и облачные ресурсы в этом этапе не менялись.
+- Причина остановки реализации: пользователь выбрал local-only; Supabase CLI отсутствует, Docker socket запрещён, локальный Postgres не запущен, package/DNS недоступен.
+- Перед изменениями сохранён Git bundle `/tmp/forma-paw10-before-multiuser.bundle` (SHA-256 `7b6e373c528e3a504b0cce3f54d1fe7d959bc2293eeec582d3ddbb45ad6a512f`).

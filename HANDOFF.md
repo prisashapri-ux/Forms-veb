@@ -23,6 +23,16 @@
 - Просмотрены 320 px и около 768 px в обеих темах; другие ширины, ориентации, физические устройства и VoiceOver не закрыты. Лицензии медиа документально не подтверждены.
 - DNS блокирует push; правки пока не попали в PR. `main`, production, доступ и приглашения не затронуты.
 
+### Multiuser architecture — environment gate
+
+- Сверены актуальные `Обо мне.md`, `Конституция.md`, `AGENTS.md`, `CONTEXT.md`, `BUDGET.md`, `PROJECTS.md` и `projects/forma.md` из `personal-ai-workspace/main`; основное требование — продолжать весь разрешённый цикл, но не считать неизвестный бюджет нулевым и не расходовать резерв.
+- Текущий Codex Usage: 54% осталось / 43% недели; пользователь подтвердил категорию «Приложения» выше 25%. Exact task usage unavailable.
+- Supabase подключён к Free organization с нулём видимых проектов. Пользователь выбрал только локальную работу. Ничего в облаке не создавалось.
+- Нет CLI, Docker permission, запущенного Postgres, установленного Supabase SDK; shell DNS блокирует github.com/npm. Попытка elevated read-only `docker ps` также получила permission denied.
+- Локальный bundle: `/tmp/forma-paw10-before-multiuser.bundle`, SHA-256 `7b6e373c528e3a504b0cce3f54d1fe7d959bc2293eeec582d3ddbb45ad6a512f`. Семь неопубликованных коммитов сохранены; исходный HEAD `5c6a92cad142926ece38b0122d96e417fc6bdca9` без изменений.
+- Добавлены только design docs (`ARCHITECTURE.md`, `SECURITY.md`, `DATABASE.md`, `MIGRATION.md`, `SYNC.md`, `COSTS.md`, `.env.example`). Реальная Auth/RLS миграция и синхронизация не написаны, чтобы не оставить непроверяемый security-код.
+- Следующий шаг: пользователь/администратор предоставляет локальный доступ к Docker daemon и Supabase CLI или запускает local Supabase stack для workspace. После этого идти последовательно: миграция → прямые двухпользовательские RLS тесты → Auth/owner-partitioned local cache → outbox/offline/conflicts → AI Edge Function mocks → полная приёмка. Не создавать cloud project и не обновлять production.
+
 ## Сделано и проверено
 
 - Реализованы галерея фото/анимации тренажёров, отложенная загрузка и остановка видео вне viewport; карта анимаций и медиаповедение покрыты тестами.
