@@ -9,7 +9,7 @@
 - Репозиторий: `https://github.com/prisashapri-ux/Forms-veb`.
 - Локальный путь: `AI-Workspace/Projects/Forma`.
 - Ветка: `feature/forma-2.0`, основана на `8b8caffcd851405eca58e5c4bc621626ea7a805d`; `main` не менялась.
-- Код закоммичен и отправлен в приватную `feature/forma-2.0` (GitHub commit `f853fff961d0c0ae9b44a83bfb16bc6210169744`). Live-площадка остаётся без изменений.
+- Код закоммичен и отправлен в приватную `feature/forma-2.0`. Live-площадка остаётся без изменений.
 - Notion PAW-7 — про другую задачу. Forma заведена как [PAW-10](https://app.notion.com/p/42620836a60e81b4aa9fe4b79b8a8c12); PAW-7 сохранена без изменений.
 - Не найден `forma-gold-media.patch` и указанный SHA `fb6561bb8a0165b1245b4ca54b3fcf0807579d0c`.
 - Не повторялось исследование 351 отзыва.
