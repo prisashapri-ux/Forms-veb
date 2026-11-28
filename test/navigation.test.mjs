@@ -11,7 +11,7 @@ test('пустой адрес открывает «Сегодня», а знак
   for (const [name, tab] of Object.entries({
     body: 'body', diary: 'diary', w: 'diary', programs: 'diary', catalog: 'diary',
     home: 'diary', plan: 'diary', build: 'diary', gym: 'diary', calendar: 'today',
-    advisor: 'body', analytics: 'body', ex: 'body', ai: 'ai', food: 'profile', settings: 'profile',
+    advisor: 'body', analytics: 'body', ex: 'body', ai: 'ai', food: 'today', settings: 'profile',
   })) {
     assert.equal(TAB_OF[parseRoute('#' + name).name], tab);
   }

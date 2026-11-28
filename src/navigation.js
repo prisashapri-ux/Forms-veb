@@ -1,10 +1,10 @@
 export const TAB_OF = Object.freeze({
-  today: 'today', calendar: 'today',
+  today: 'today', calendar: 'today', food: 'today',
   diary: 'diary', w: 'diary', programs: 'diary', catalog: 'diary',
   home: 'diary', plan: 'diary', build: 'diary', gym: 'diary',
   body: 'body', analytics: 'body', advisor: 'body', ex: 'body',
   ai: 'ai',
-  profile: 'profile', settings: 'profile', food: 'profile',
+  profile: 'profile', settings: 'profile',
 });
 
 export function parseRoute(hash) {

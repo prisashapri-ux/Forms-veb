@@ -269,6 +269,18 @@ export const FOOD_PRESETS = [
   { title: 'Греческий йогурт 150 г', protein: 15, kcal: 110 }, { title: 'Рыба 150 г', protein: 26, kcal: 120 },
   { title: 'Говядина 150 г', protein: 30, kcal: 280 },
 ];
+export const MEALS = Object.freeze({
+  breakfast: 'Завтрак', lunch: 'Обед', dinner: 'Ужин', snack: 'Перекус',
+});
+
+export function foodDetails(entry) {
+  const details = Object.hasOwn(MEALS, entry.meal) ? { meal: entry.meal } : {};
+  for (const key of ['fat', 'carbs']) {
+    if (Number.isFinite(entry[key]) && entry[key] >= 0 && entry[key] <= 1000) details[key] = entry[key];
+  }
+  return details;
+}
+
 export function defaultGoal(latest) {
   return latest?.toIdealFat != null && latest.toIdealFat <= -2 ? 'cut' : 'keep';
 }
@@ -506,7 +518,7 @@ export function makeBackup(state) {
       exercises: w.exercises.map((e, i) => ({ order: i, exerciseName: e.name, group: groupOfIn(state, e.name),
         sets: e.sets.map((s, j) => clean({ order: j, weight: s.weight, reps: s.reps, level: s.level || undefined, count: s.count || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) })),
     })),
-    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ ...(validId(f.id) ? { id: f.id } : {}), date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal })),
+    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ ...(validId(f.id) ? { id: f.id } : {}), date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal, ...foodDetails(f) })),
     // Свои тренировки из конструктора. iOS-приложение незнакомые поля пропускает.
     ...(state.templates?.length ? { templates: state.templates.map(cleanTemplate).filter(Boolean) } : {}),
     ...(state.machines?.length ? { machines: state.machines.map(cleanMachine).filter(Boolean) } : {}),
@@ -713,7 +725,7 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
   for (const x of f.food || []) {
     const d = new Date(x.date);
     if (Number.isNaN(+d) || !finite(x.protein, 0, 1000) || !finite(x.kcal, 0, 20000)) continue;
-    state.food.push({ id: validId(x.id) && !state.food.some((f) => f.id === x.id) ? x.id : uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal });
+    state.food.push({ id: validId(x.id) && !state.food.some((f) => f.id === x.id) ? x.id : uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal, ...foodDetails(x) });
   }
   state.templates = Array.isArray(f.templates) ? f.templates.map(cleanTemplate).filter(Boolean) : [];
   state.machines = Array.isArray(f.machines) ? f.machines.map(cleanMachine).filter(Boolean).slice(0, 200) : [];

@@ -122,6 +122,9 @@ try {
   await page.locator('#f-title').fill(food);
   await page.locator('#f-p').fill('21');
   await page.locator('#f-k').fill('150');
+  await page.locator('#f-fat').fill('5');
+  await page.locator('#f-carbs').fill('8');
+  await page.locator('#food-meal').selectOption('lunch');
   await page.locator('[data-act=add-food]').click();
   await page.getByText(food, { exact: true }).waitFor(max);
   await go(page, 'w-' + id);
@@ -134,7 +137,9 @@ try {
   await synced(page);
   await synced(device);
   await go(device, 'food');
-  await device.getByText(food, { exact: true }).waitFor(max);
+  const remoteFood = device.locator('.food-meal').filter({ has: device.getByRole('heading', { name: 'Обед' }) });
+  await remoteFood.getByText(food, { exact: true }).waitFor(max);
+  assert.match(await remoteFood.innerText(), /Ж 5 г · У 8 г/);
   await go(device, 'w-' + id);
   assert.equal(await device.locator('[data-win=note]').inputValue(), notes);
   console.log('PASS staging browser: sign-in, protected route, v2 import preview/retry, workout/sets, InBody, AI history, two contexts, offline replay and PWA service worker');

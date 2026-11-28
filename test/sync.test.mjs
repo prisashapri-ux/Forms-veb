@@ -85,6 +85,25 @@ test('legacy backups assign stable IDs to duplicate items without overwriting ot
   await assert.rejects(readStableBackup('{"workouts":[null],"measurements":[]}'), /повреждён/);
 });
 
+test('food macros and meal survive backup and sync without inventing values for legacy records', async () => {
+  const state = emptyState();
+  const date = '2026-11-28T10:00:00.000Z';
+  state.food = [
+    { id: 'legacy-food', date, title: 'Овсянка', kcal: 100, protein: 10 },
+    { id: 'new-food', date, title: 'Обед', kcal: 230, protein: 12, fat: 0, carbs: 31.5, meal: 'lunch' },
+    { id: 'invalid-food', date, title: 'Импорт', kcal: 90, protein: 3, fat: -1, carbs: '5', meal: 'unknown' },
+  ];
+  const backup = await readStableBackup(JSON.stringify(makeBackup(state)));
+  assert.deepEqual(backup.food[0], state.food[0]);
+  assert.deepEqual(backup.food[1], state.food[1]);
+  const { fat, carbs, meal, ...legacyShape } = state.food[2];
+  assert.deepEqual(backup.food[2], legacyShape);
+  assert.deepEqual(
+    materialize(project(backup)).food.sort((a, b) => a.id.localeCompare(b.id)),
+    [legacyShape, state.food[0], state.food[1]],
+  );
+});
+
 test('staging records exclude secrets and photos and attach local thumbnails only to matching messages', () => {
   const state = emptyState();
   state.settings.apiKey = 'synthetic-secret';

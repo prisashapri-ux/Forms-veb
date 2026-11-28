@@ -136,6 +136,7 @@ function planById(id) {
 const isHomeWorkout = (w) => typeof w.programID === 'string' && w.programID.startsWith('home:');
 
 function toast(text) {
+  $('.toast')?.remove();
   const t = document.createElement('div');
   t.className = 'toast';
   t.setAttribute('role', 'status');
@@ -188,7 +189,7 @@ function confirmSheet(title, text, action, onYes, danger = true) {
 // ───────── Маршрутизация ─────────
 const route = () => parseRoute(location.hash);
 const go = (hash) => { location.hash = hash; };
-addEventListener('hashchange', () => { closeSheet(); render(true); });
+addEventListener('hashchange', () => { $('.toast')?.remove(); closeSheet(); render(true); });
 
 const premiumIcon = (name) => `<svg class="premium-svg" viewBox="0 0 24 24" aria-hidden="true"><use href="premium-icons.svg#${name}"/></svg>`;
 const TABS = [
@@ -251,17 +252,15 @@ const progressNav = (current) => sectionNav('Прогресс', [
   ['body', 'Состав тела'], ['analytics', 'Динамика'], ['analytics-records', 'Рекорды'],
 ], current);
 
-function nutritionToday() {
+function nutritionToday(items = state.food.filter((f) => dayKey(f.date) === dayKey(new Date()))) {
   const latest = latestFull();
   const goal = state.settings.nutritionGoal || L.defaultGoal(latest);
   const weight = [...state.measurements].reverse().find((m) => m.values.weight != null)?.values.weight;
   const targets = L.nutritionTargets(latest, weight, goal);
-  const today = dayKey(new Date());
-  const items = state.food.filter((f) => dayKey(toDate(f.date)) === today);
   const { kcal, protein } = items.reduce((total, f) => ({
     kcal: total.kcal + f.kcal, protein: total.protein + f.protein,
   }), { kcal: 0, protein: 0 });
-  return { goal, targets, items, kcal, protein };
+  return { goal, targets, kcal, protein };
 }
 
 const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
@@ -270,19 +269,19 @@ preferredTheme.addEventListener?.('change', () => {
   if (!toggle || L.validTheme(state.settings.theme) && state.settings.theme !== 'system') return;
   toggle.dataset.theme = preferredTheme.matches ? 'light' : 'dark';
   toggle.setAttribute('aria-label', preferredTheme.matches ? 'Светлая тема' : 'Тёмная тема');
-  toggle.textContent = preferredTheme.matches ? '☀' : '☾';
+  toggle.innerHTML = premiumIcon(preferredTheme.matches ? 'sun' : 'moon');
 });
 
 function themeButton() {
   const current = state.settings.theme;
   const dark = current === 'dark' || (current !== 'light' && preferredTheme.matches);
   return `<button class="premium-icon" data-act="theme" data-theme="${dark ? 'light' : 'dark'}"
-    aria-label="${dark ? 'Светлая тема' : 'Тёмная тема'}">${dark ? '☀' : '☾'}</button>`;
+    aria-label="${dark ? 'Светлая тема' : 'Тёмная тема'}">${premiumIcon(dark ? 'sun' : 'moon')}</button>`;
 }
 
 function premiumHeader(title) {
   return { title, premium: 'premium-head', cls: 'premium-screen',
-    top: `<div><p class="premium-label">Форма <b>2.0</b></p><h1>${title}</h1></div>${themeButton()}` };
+    top: `<h1>${esc(title)}</h1>${themeButton()}` };
 }
 
 function upcomingWorkout(program = L.programById(state.settings.activeProgram)) {
@@ -760,6 +759,10 @@ function viewTrainingProgram() {
       ${premiumTile('home', 'Дома', 'Домашние комплексы', '#home')}
       ${premiumTile('gym', 'Тренажёры', 'Каталог оборудования', '#gym')}
       ${premiumTile('cal', 'Создать', 'Своя тренировка', '#build-gym')}</div>
+      <div class="workout-shortcuts training-links">
+        <a class="btn secondary" href="#catalog">${icon.list} Упражнения</a>
+        <a class="btn secondary" href="#analytics-records">${premiumIcon('chart')} Рекорды</a>
+      </div>
       <h3 class="premium-section">Следующая тренировка</h3>
       <div class="premium-card premium-panel">${premiumLine('gym', esc(next.title),
         next.minutes ? `${estText(next.minutes)} · ${next.exercises} ${plural(next.exercises, 'упражнение', 'упражнения', 'упражнений')}` : 'Дневник тренировок',
@@ -1243,23 +1246,34 @@ function viewWorkout(id) {
   }).join('');
   const dateVal = (() => { const d = toDate(w.date); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); })();
   const vol = volumeOf(w);
+  const active = !w.finishedAt && !w.planned;
+  const next = active && lockNext(w);
+  const total = w.exercises.reduce((n, e) => n + e.sets.length, 0);
+  const completed = w.exercises.reduce((n, e) => n + e.sets.filter((s) => s.isDone).length, 0);
+  const details = `<div class="field"><label for="w-title">Название</label><input id="w-title" data-win="title" value="${esc(w.title)}"></div>
+    <div class="grid2 dt"><div class="field"><label for="w-date">Дата и время</label><input id="w-date" type="datetime-local" data-win="date" value="${dateVal}"></div>
+    <div class="field"><label for="w-dur">Минут</label><input id="w-dur" inputmode="numeric" data-win="durationMinutes" value="${w.durationMinutes ?? ''}" placeholder="—"></div></div>`;
   return {
     title: w.title,
-    top: topBack('#diary', fmtDay(w.date), w.finishedAt ? `<button class="text-btn" data-act="del-workout">Удалить</button>` : `<button class="text-btn strong" data-act="finish">Готово</button>`),
+    top: topBack('#diary', w.planned ? 'По плану' : 'Тренировка', w.finishedAt ? `<button class="text-btn" data-act="del-workout">Удалить</button>` : active ? `<button class="text-btn strong" data-act="finish">Готово</button>` : ''),
     html: `${w.planned ? `<section class="card plan-card"><div><b>Запланирована на ${esc(fmtDay(w.date))}, ${esc(toDate(w.date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }))}</b>
           <div class="small muted">${w.exercises.length ? `Займёт ${estText(estWorkout(w))}. ` : ''}Время можно поменять ниже. Напоминание придёт из календаря iPhone.</div></div>
           <div class="grid2"><button class="btn" data-act="w-start">${icon.play} Начать сейчас</button><button class="btn secondary" data-act="w-remind">${icon.bell} Напомнить</button></div></section>`
-        : !w.finishedAt && w.startedAt ? `<section class="card w-clock-card"><span class="w-clock-ic">${icon.clock}</span><span class="grow"><span class="small muted">Идёт тренировка${w.exercises.length ? ` · план ${estText(estWorkout(w))}` : ''}</span><b id="w-clock" class="num">${clockText(w)}</b></span><button class="btn small" data-act="finish">${icon.check} Завершить</button></section>${lockCard(w)}` : cloudConfig && !w.finishedAt ? '<section class="card"><button class="btn block" data-act="w-start">Запустить таймер тренировки</button></section>' : ''}
-      <section class="card stack">
-        <div class="field"><label for="w-title">Название</label><input id="w-title" data-win="title" value="${esc(w.title)}"></div>
-        <div class="grid2 dt"><div class="field"><label for="w-date">Дата и время</label><input id="w-date" type="datetime-local" data-win="date" value="${dateVal}"></div>
-        <div class="field"><label for="w-dur">Минут</label><input id="w-dur" inputmode="numeric" data-win="durationMinutes" value="${w.durationMinutes ?? ''}" placeholder="—"></div></div>
+        : cloudConfig && active && !w.startedAt ? '<section class="card"><button class="btn block" data-act="w-start">Запустить таймер тренировки</button></section>' : ''}
+      <section class="card workout-overview">
+        <div class="workout-summary"><div><h2 id="workout-title">${esc(w.title)}</h2><p>${esc(fmtDay(w.date))}</p></div>
+          ${active && w.startedAt ? `<span class="workout-elapsed">${icon.clock}<b id="w-clock" class="num" aria-label="Время тренировки">${clockText(w)}</b></span>` : ''}</div>
+        ${active && total ? `<div class="workout-progress"><label for="workout-progress">Выполнено ${completed} из ${total} подходов</label>
+          <progress id="workout-progress" value="${completed}" max="${total}"></progress>
+          ${next ? `<button class="btn secondary" data-act="next-set" data-e="${next.ei}" data-s="${next.si}">К подходу</button>` : ''}</div>` : ''}
         <div class="stat-line" id="w-stats">${workoutStats(w).map((s) => `<span>${s}</span>`).join('')}</div>
+        <details class="workout-details" ${!w.exercises.length ? 'open' : ''}><summary>Детали тренировки</summary><div class="stack">${details}</div></details>
       </section>
       ${blocks || '<section class="card empty"><p>Добавь первое упражнение. Подходы из прошлого раза подставятся сами.</p></section>'}
       <button class="btn secondary block" data-act="add-exercise">${icon.plus} Добавить упражнение</button>
       <section class="card"><div class="field"><label for="w-note">Заметка</label><textarea id="w-note" data-win="note" placeholder="Самочувствие, что поменять в следующий раз">${esc(w.note)}</textarea></div></section>
-      ${w.finishedAt ? `<p class="small muted" style="text-align:center">Завершена ${fmtDay(w.finishedAt)}${vol ? `, тоннаж ${tonnage(vol)}` : ''}</p>` : `<button class="btn block" data-act="finish">${icon.check} Завершить тренировку</button><button class="btn danger block" data-act="del-workout">Удалить тренировку</button>`}`,
+      ${active && w.startedAt ? lockCard(w) : ''}
+      ${w.finishedAt ? `<p class="small muted" style="text-align:center">Завершена ${fmtDay(w.finishedAt)}${vol ? `, тоннаж ${tonnage(vol)}` : ''}</p>` : `${active ? `<button class="btn block" data-act="finish">${icon.check} Завершить тренировку</button>` : ''}<button class="btn danger block" data-act="del-workout">Удалить тренировку</button>`}`,
   };
 }
 
@@ -1287,7 +1301,7 @@ function exercisePicker(onPick, title = 'Упражнение') {
   };
   openSheet({
     title,
-    body: `<input class="search" id="pick-q" type="search" placeholder="Поиск или новое упражнение" autocomplete="off"><div id="pick-list" class="stack">${listHtml('')}</div>`,
+    body: `<input class="search" id="pick-q" type="search" aria-label="Найти упражнение" placeholder="Поиск или новое упражнение" autocomplete="off"><div id="pick-list" class="stack">${listHtml('')}</div>`,
     onOpen: (el) => {
       const q = el.querySelector('#pick-q');
       const box = el.querySelector('#pick-list');
@@ -1405,7 +1419,12 @@ function exerciseMenu(ei) {
       if (!m) return;
       closeSheet();
       if (m === 'replace') {
-        exercisePicker((name) => { e.name = name; e.sets = setsFromPrevious(name, w.date, w.id); save(); render(); }, 'Заменить на');
+        exercisePicker((name) => {
+          if (e.name === name) return;
+          const replace = () => { e.name = name; e.sets = setsFromPrevious(name, w.date, w.id); save(); render(); };
+          if (e.sets.some((s) => s.isDone)) confirmSheet('Заменить упражнение?', 'Выполненные подходы этого упражнения будут удалены.', 'Заменить', replace);
+          else replace();
+        }, 'Заменить на');
       } else if (m === 'up' || m === 'down') {
         const j = m === 'up' ? ei - 1 : ei + 1;
         [w.exercises[ei], w.exercises[j]] = [w.exercises[j], w.exercises[ei]];
@@ -1437,15 +1456,27 @@ function beep() {
 }
 function drawTimer() {
   const el = $('#timer');
-  if (!ui.timer) { el.hidden = true; clearInterval(timerTick); return; }
+  if (!ui.timer) {
+    el.hidden = true;
+    document.body.classList.remove('rest-active');
+    clearInterval(timerTick);
+    return;
+  }
   const left = Math.round((ui.timer.endsAt - Date.now()) / 1000);
   if (left <= 0 && !ui.timer.notified) { ui.timer.notified = true; beep(); navigator.vibrate?.([200, 100, 200]); lockUpdate(); }
-  if (left < -60) { ui.timer = null; el.hidden = true; clearInterval(timerTick); return; }
+  if (left < -60) { ui.timer = null; drawTimer(); return; }
   const a = Math.abs(left);
   el.hidden = false;
+  document.body.classList.add('rest-active');
   el.classList.toggle('over', left <= 0);
-  el.innerHTML = `<div class="inner" role="timer" aria-live="off"><span class="time">${left < 0 ? '+' : ''}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}</span>
-    <span class="grow">${left > 0 ? 'Отдых' : 'Пора на подход'}</span><button data-act="timer-add" data-v="-15">−15</button><button data-act="timer-add" data-v="15">+15</button><button data-act="timer-stop" aria-label="Остановить таймер">✕</button></div>`;
+  if (!el.firstChild) el.innerHTML = `<div class="inner"><span class="time" role="timer"></span><span class="grow" role="status"></span>
+    <button data-act="timer-add" data-v="-15" aria-label="Вычесть 15 секунд">−15</button>
+    <button data-act="timer-add" data-v="15" aria-label="Добавить 15 секунд">+15</button>
+    <button data-act="timer-stop" aria-label="Остановить таймер">${icon.x}</button></div>`;
+  const time = `${left < 0 ? '+' : ''}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`;
+  const status = left > 0 ? 'Отдых' : 'Пора на подход';
+  if ($('.time', el).textContent !== time) $('.time', el).textContent = time;
+  if ($('.grow', el).textContent !== status) $('.grow', el).textContent = status;
 }
 
 // ───────── Экран блокировки ─────────
@@ -1576,9 +1607,34 @@ function viewCatalog() {
   const groups = Object.keys(L.GROUPS).map((g) => {
     const items = state.exercises.filter((e) => e.group === g).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     if (!items.length) return '';
-    return `<div class="section-caption">${L.GROUPS[g]}</div><section class="card list thumbs">${items.map((e) => `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}">${thumb(e.name)}<span class="grow"><span class="title">${esc(e.name)}</span>${e.note ? `<div class="sub">${esc(e.note)}</div>` : CATALOG[e.name] ? `<div class="sub">${esc(CATALOG[e.name].muscles)}</div>` : ''}</span>${e.isCustom ? '<span class="badge plain">своё</span>' : ''}${icon.chev}</button>`).join('')}</section>`;
+    return `<section class="catalog-group"><h2 class="section-caption">${L.GROUPS[g]}</h2><div class="card list thumbs">${items.map((e) =>
+      `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}">${thumb(e.name)}<span class="grow">
+      <span class="title">${esc(e.name)}</span><span class="sub">${esc(e.note || CATALOG[e.name]?.muscles || '')}</span></span>
+      ${e.isCustom ? '<span class="badge plain">своё</span>' : ''}${icon.chev}</button>`).join('')}</div></section>`;
   }).join('');
-  return { title: 'Упражнения', top: topBack('#diary', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`), html: groups };
+  return {
+    title: 'Упражнения', top: topBack('#diary-program', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`),
+    html: `<div class="field"><label for="catalog-search">Найти упражнение</label>
+      <input id="catalog-search" type="search" value="${esc(ui.catalogQuery)}" placeholder="Название или группа мышц"></div>
+      <section class="card empty" id="catalog-empty" hidden><p role="status">Упражнения не найдены. Попробуй другое название.</p></section>${groups}`,
+    after: () => filterCatalog($('#catalog-search').value),
+  };
+}
+
+function filterCatalog(query) {
+  const term = query.trim().toLocaleLowerCase('ru');
+  let found = false;
+  for (const group of document.querySelectorAll('.catalog-group')) {
+    const heading = $('h2', group).textContent.toLocaleLowerCase('ru');
+    let visible = false;
+    for (const item of group.querySelectorAll('.item')) {
+      item.hidden = !heading.includes(term) && !item.textContent.toLocaleLowerCase('ru').includes(term);
+      visible ||= !item.hidden;
+    }
+    group.hidden = !visible;
+    found ||= visible;
+  }
+  $('#catalog-empty').hidden = found;
 }
 
 // ───────── Дома ─────────
@@ -1640,7 +1696,7 @@ function viewPlan(id) {
       ${h.stage ? levelCard(h) : ''}
       <div class="section-caption">Один круг · отдых ${h.rest} с${h.rounds > 1 ? `, между кругами ${h.roundRest} с` : ''}</div>
       <section class="card list thumbs">${list}</section>
-      ${h.items.length ? `<button class="btn block" style="background:var(--pink)" data-act="play" data-id="${h.id}">${icon.play} Начать</button>` : '<p class="footnote">Добавь упражнения, чтобы начать.</p>'}`,
+      ${h.items.length ? `<button class="btn block" data-act="play" data-id="${h.id}">${icon.play} Начать</button>` : '<p class="footnote">Добавь упражнения, чтобы начать.</p>'}`,
   };
 }
 
@@ -2440,39 +2496,132 @@ function viewExercise(nameEnc) {
 }
 
 // ───────── Питание ─────────
-function ring(value, target, label, unit) {
-  const r = 52, c = 2 * Math.PI * r;
-  const frac = target ? Math.min(1, value / target) : 0;
-  return `<div class="ring"><svg viewBox="0 0 140 140" role="img" aria-label="${label}: ${num(value, 0)} из ${num(target, 0)} ${unit}">
-    <circle cx="70" cy="70" r="${r}" fill="none" stroke="${value > target * 1.1 ? 'var(--above)' : 'var(--accent)'}" stroke-opacity="0.2" stroke-width="14"/>
-    <circle cx="70" cy="70" r="${r}" fill="none" stroke="${value > target * 1.1 ? 'var(--above)' : 'var(--accent)'}" stroke-width="14" stroke-linecap="round" stroke-dasharray="${(c * frac).toFixed(1)} ${c.toFixed(1)}" transform="rotate(-90 70 70)"/>
-    <text x="70" y="68" text-anchor="middle" style="font:700 26px var(--font-rounded);fill:var(--fg)">${num(value, 0)}</text>
-    <text x="70" y="88" text-anchor="middle" style="font-size:12px;fill:var(--muted)">из ${num(target, 0)} ${unit}</text></svg><span class="lbl">${label}</span></div>`;
+const FOOD_NAV = [['food', 'Сегодня'], ['food-history', 'История']];
+const FOOD_FIELDS = [
+  ['k', 'Калории, ккал', 'kcal', 10000], ['p', 'Белок, г', 'protein', 500],
+  ['fat', 'Жиры, г', 'fat', 1000], ['carbs', 'Углеводы, г', 'carbs', 1000],
+];
+
+function foodSummary(entries) {
+  const { kcal, protein, targets } = nutritionToday(entries);
+  const macro = (label, value, unit, target) => {
+    const percentage = target > 0 ? Math.min(100, Math.round(value / target * 100)) : 0;
+    return `<div class="food-macro"><dt>${label}</dt>
+      <dd>${num(value)} <small>${target ? `/ ${num(target, 0)} ` : ''}${unit}</small>
+      ${target ? `<span class="premium-meter-track" aria-hidden="true"><span style="width:${percentage}%;--meter-color:var(--accent)"></span></span>` : ''}</dd></div>`;
+  };
+  const optional = (label, key) => {
+    const known = entries.filter((f) => Number.isFinite(f[key]));
+    return known.length ? macro(label, known.reduce((n, f) => n + f[key], 0), 'г')
+      : `<div class="food-macro"><dt>${label}</dt><dd><small>${entries.length ? 'Нет данных' : '—'}</small></dd></div>`;
+  };
+  const incomplete = entries.some((f) => !Number.isFinite(f.fat) || !Number.isFinite(f.carbs));
+  return `<dl class="food-macros">${macro('Калории', kcal, 'ккал', targets.kcal)}
+    ${macro('Белок', protein, 'г', targets.protein)}${optional('Жиры', 'fat')}${optional('Углеводы', 'carbs')}</dl>
+    ${incomplete ? '<p class="food-note">Жиры и углеводы подсчитаны по записям, где они указаны.</p>' : ''}`;
 }
 
-function viewFood() {
-  const { goal, targets: t, items: entries, protein: p, kcal: k } = nutritionToday();
-  const items = entries.sort((a, b) => b.date.localeCompare(a.date));
-  const week = [];
-  for (let i = 6; i >= 0; i--) {
-    const d = new Date(); d.setDate(d.getDate() - i);
-    const key = dayKey(d);
-    week.push({ label: ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][d.getDay()], value: state.food.filter((f) => dayKey(toDate(f.date)) === key).reduce((a, f) => a + f.protein, 0), highlight: i === 0 });
-  }
+function foodEntries(entries, editable) {
+  if (!entries.length) return '<p class="food-note">Здесь появятся добавленные продукты.</p>';
+  const meals = [['', 'Без категории'], ...Object.entries(L.MEALS)];
+  return meals.map(([id, label]) => {
+    const items = entries.filter((f) => (Object.hasOwn(L.MEALS, f.meal) ? f.meal : '') === id);
+    if (!items.length) return '';
+    return `<div class="food-meal"><h3>${label}</h3><div class="list">
+      ${items.map((f) => `<div class="item"><span class="grow">
+        <span class="title">${esc(f.title)}</span>
+        <span class="sub tabular">${num(f.kcal, 0)} ккал · Б ${num(f.protein)} г${Number.isFinite(f.fat) ? ` · Ж ${num(f.fat)} г` : ''}${Number.isFinite(f.carbs) ? ` · У ${num(f.carbs)} г` : ''}</span></span>
+        ${editable ? `<button class="x-btn" data-act="del-food" data-id="${esc(f.id)}" aria-label="Удалить продукт: ${esc(f.title)}">${icon.x}</button>` : ''}</div>`).join('')}
+      </div></div>`;
+  }).join('');
+}
+
+function viewFood(section) {
+  const history = section === 'history';
+  const today = dayKey(new Date());
+  const dates = [...new Set(state.food.map((f) => dayKey(f.date)).filter((d) => d < today))].sort().reverse();
+  const selected = history ? (dates.includes(ui.foodDay) ? ui.foodDay : dates[0]) : today;
+  const entries = state.food.filter((f) => dayKey(f.date) === selected).sort((a, b) => b.date.localeCompare(a.date));
+  const { goal, targets } = nutritionToday(entries);
+  const nav = sectionNav('Дневник питания', FOOD_NAV, history ? 'food-history' : 'food');
+  const journal = `<section class="card food-journal"><h2>${history ? 'Приёмы пищи' : 'Записи за сегодня'}</h2>${foodEntries(entries, !history)}</section>`;
+  const header = { title: history ? 'История питания' : 'Питание', top: topBack('#today', 'Питание') };
+  if (history) return { ...header, html: `${nav}${dates.length ? `
+    <section class="card stack"><div class="field"><label for="food-day">День</label>
+      <select id="food-day">${dates.map((d) => `<option value="${d}"${d === selected ? ' selected' : ''}>${fmtDay(d)}</option>`).join('')}</select></div>
+      ${foodSummary(entries)}</section>${journal}`
+    : '<section class="card empty"><h2>Истории питания пока нет</h2><p>Здесь будут видны записи за прошлые дни.</p><a class="btn secondary" href="#food">К записям за сегодня</a></section>'}` };
+
+  const week = Array.from({ length: 7 }, (_, index) => {
+    const date = new Date(); date.setDate(date.getDate() + index - 6);
+    const key = dayKey(date);
+    const value = state.food.filter((f) => dayKey(f.date) === key).reduce((n, f) => n + f.protein, 0);
+    return { label: ['вс', 'пн', 'вт', 'ср', 'чт', 'пт', 'сб'][date.getDay()], value, highlight: index === 6 };
+  });
   return {
-    title: 'Питание', top: topTitle('Питание'),
-    html: `${demoBanner()}<div class="seg" role="group" aria-label="Цель питания">${Object.entries(L.GOALS).map(([id, g]) => `<button class="${goal === id ? 'on' : ''}" aria-pressed="${goal === id}" data-act="goal" data-g="${id}">${g.title}</button>`).join('')}</div>
-      <section class="card"><h2>Сегодня</h2><div class="ring-wrap">${ring(p, t.protein, 'Белок', 'г')}${ring(k, t.kcal, 'Калории', 'ккал')}</div>
-      <p class="small muted" style="margin:10px 0 0">Белок ${num(L.GOALS[goal].protein, 1)} г на кг веса. Калории: ${esc(t.basis)}${L.GOALS[goal].kcal !== 1 ? `, ${L.GOALS[goal].kcal > 1 ? '+' : '−'}${num(Math.abs(L.GOALS[goal].kcal - 1) * 100, 0)}% под цель` : ''}.</p></section>
-      <section class="card"><h2>Быстро добавить</h2><div class="presets">${L.FOOD_PRESETS.map((f, i) => `<button class="preset" data-act="preset" data-i="${i}"><b>${esc(f.title)}</b><span>${f.protein} г белка · ${f.kcal} ккал</span></button>`).join('')}</div></section>
-      <section class="card stack"><h2>Своё</h2>
-        <div class="field"><label for="f-title">Что съел</label><input id="f-title" placeholder="Например, гречка с курицей"></div>
-        <div class="grid2"><div class="field"><label for="f-p">Белок, г</label><input id="f-p" inputmode="decimal" placeholder="0"></div><div class="field"><label for="f-k">Калории</label><input id="f-k" inputmode="numeric" placeholder="0"></div></div>
-        <button class="btn" data-act="add-food">Добавить</button></section>
-      ${items.length ? `<section class="card"><h2>Записи за сегодня</h2><div class="list">${items.map((f) => `<div class="item"><span class="grow"><span class="title">${esc(f.title)}</span><div class="sub tabular">${num(f.protein)} г белка · ${num(f.kcal, 0)} ккал</div></span><button class="x-btn" data-act="del-food" data-id="${f.id}" aria-label="Удалить">${icon.x}</button></div>`).join('')}</div></section>` : ''}
-      <section class="card"><h2>Белок за неделю<span class="aside">цель ${num(t.protein, 0)} г</span></h2>${barChart(week, { label: 'Белок по дням', format: (v) => num(v, 0) })}</section>`,
+    ...header,
+    html: `${nav}${demoBanner()}
+      <section class="card"><div class="food-heading"><h2>Итоги дня</h2><a class="text-btn" href="#profile-goal">Цель</a></div>
+        ${foodSummary(entries)}<p class="food-note">Цель «${goalTitle(goal)}» · ${esc(targets.basis)}</p></section>
+      <form class="card stack" id="food-form" novalidate><h2>Добавить продукт</h2>
+        <div class="field"><label for="food-meal">Приём пищи</label>
+          <select id="food-meal"><option value="">Без категории</option>${Object.entries(L.MEALS).map(([id, label]) =>
+            `<option value="${id}"${id === ui.foodMeal ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+        <div class="field"><label for="f-title">Название</label><input id="f-title" maxlength="80" placeholder="Например, гречка с курицей"></div>
+        <div class="grid2">${FOOD_FIELDS.map(([id, label]) => `<div class="field"><label for="f-${id}">${label}</label>
+          <input id="f-${id}" inputmode="decimal" placeholder="${id === 'fat' || id === 'carbs' ? 'Не указано' : '0'}" aria-describedby="food-error"></div>`).join('')}</div>
+        <p class="form-error" id="food-error" role="status" hidden></p>
+        <button class="btn" type="submit" data-act="add-food">${icon.plus} Добавить</button>
+        <details class="food-presets"><summary>Быстрое добавление</summary><div class="presets">${L.FOOD_PRESETS.map((f, i) =>
+          `<button type="button" class="preset" data-act="preset" data-i="${i}"><b>${esc(f.title)}</b><span>${f.protein} г белка · ${f.kcal} ккал</span></button>`).join('')}</div></details>
+      </form>
+      ${journal}
+      <section class="card"><h2>Белок за неделю</h2>${barChart(week, { label: 'Белок по дням', format: (v) => num(v, 0) })}</section>`,
   };
 }
+
+function addFood(details, preset) {
+  if (state.demo) clearDemo(false);
+  state.food.push({ id: L.uid(), date: new Date().toISOString(), ...details, ...L.foodDetails({ meal: ui.foodMeal }) });
+  save(); render();
+  if (preset !== undefined) {
+    $('.food-presets').open = true;
+    $(`[data-act="preset"][data-i="${preset}"]`).focus({ preventScroll: true });
+  } else $('#f-title')?.focus({ preventScroll: true });
+  toast(`Добавлено: ${details.title}`);
+}
+
+document.addEventListener('submit', (ev) => {
+  const form = ev.target;
+  if (form.id !== 'food-form') return;
+  ev.preventDefault();
+  if (cloudConfig && !cloud?.user()) return;
+  const error = $('#food-error', form);
+  const entry = { title: $('#f-title', form).value.trim() || 'Еда', kcal: 0, protein: 0 };
+  let invalid = null;
+  for (const [id, label, key, limit] of FOOD_FIELDS) {
+    const input = $('#f-' + id, form);
+    input.removeAttribute('aria-invalid');
+    if (!input.value.trim()) continue;
+    const value = /^\d+(?:[.,]\d+)?$/.test(input.value.trim()) ? parseNum(input.value) : null;
+    if (value == null || value < 0 || value > limit) invalid ||= { input, message: `${label} — укажи число от 0 до ${num(limit, 0)}.` };
+    else entry[key] = value;
+  }
+  if (!invalid && !FOOD_FIELDS.some(([, , key]) => entry[key] > 0)) {
+    invalid = { input: $('#f-k', form), message: 'Укажи калории или хотя бы один макронутриент больше нуля.' };
+  }
+  if (invalid) {
+    error.textContent = invalid.message;
+    error.hidden = false;
+    invalid.input.setAttribute('aria-invalid', 'true');
+    invalid.input.focus();
+  } else addFood(entry);
+});
+
+document.addEventListener('change', ({ target }) => {
+  if (target.id === 'food-meal') ui.foodMeal = target.value;
+  if (target.id === 'food-day') { ui.foodDay = target.value; render(); $('#food-day')?.focus({ preventScroll: true }); }
+});
 
 // ───────── Настройки ─────────
 const APP_VERSION = (new URL(import.meta.url).searchParams.get('v') || 'dev').replace('forma-', '');
@@ -2563,8 +2712,8 @@ async function syncGymBase(force = false) {
     const r = applyMachines(json);
     state.settings.gymBase = v;
     if (!cloudConfig) save();
-    render();
-    if (r.added || r.removed) toast([r.added ? `Тренажёры: +${r.added}` : '', r.removed ? `убрано дублей: ${r.removed}` : ''].filter(Boolean).join(', '));
+    if (['catalog', 'w'].includes(route().name)) render();
+    if (force && (r.added || r.removed)) toast([r.added ? `Тренажёры: +${r.added}` : '', r.removed ? `убрано дублей: ${r.removed}` : ''].filter(Boolean).join(', '));
   } catch { if (force) toast('Не получилось загрузить, проверь интернет'); /* иначе попробуем в следующий раз */ } finally {
     gymSyncing = false;
     if (route().name === 'gym') render();
@@ -2759,6 +2908,12 @@ document.addEventListener('click', (ev) => {
       exercisePicker((name) => { w.exercises.push({ name, sets: setsFromPrevious(name, w.date, w.id) }); save(); render(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 0); });
       break;
     case 'ex-menu': exerciseMenu(+el.dataset.e); break;
+    case 'next-set': {
+      const next = $(`[data-act="toggle-done"][data-e="${el.dataset.e}"][data-s="${el.dataset.s}"]`);
+      next?.focus({ preventScroll: true });
+      next?.scrollIntoView({ block: 'center' });
+      break;
+    }
     case 'exercise-info': exerciseInfo(el.dataset.name); break;
     case 'new-exercise': exercisePicker((name) => exerciseInfo(name), 'Своё упражнение'); break;
     case 'apply-sug': {
@@ -2800,19 +2955,23 @@ document.addEventListener('click', (ev) => {
       confirmSheet('Удалить тренировку?', `«${w.title}» от ${fmtDay(w.date)} удалится вместе со всеми подходами.`, 'Удалить', () => { state.workouts = state.workouts.filter((x) => x.id !== w.id); if (lock.id === w.id) lockStop(); save(); go('diary'); });
       break;
     case 'timer-add': if (ui.timer) { ui.timer.endsAt += +el.dataset.v * 1000; ui.timer.notified = false; drawTimer(); lockUpdate(); } break;
-    case 'timer-stop': ui.timer = null; drawTimer(); lockUpdate(); break;
+    case 'timer-stop':
+      ui.timer = null; drawTimer(); lockUpdate();
+      ($('[data-act="next-set"]') || $('#view'))?.focus({ preventScroll: true });
+      break;
     case 'period': ui.period = +el.dataset.p; render(); break;
     case 'goal': state.settings.nutritionGoal = el.dataset.g; save(); render(); break;
-    case 'preset': { const f = L.FOOD_PRESETS[+el.dataset.i]; if (state.demo) clearDemo(false); state.food.push({ id: L.uid(), date: new Date().toISOString(), ...f }); save(); render(); toast(`Добавлено: ${f.title}`); break; }
-    case 'add-food': {
-      const title = $('#f-title').value.trim() || 'Еда';
-      const p = parseNum($('#f-p').value) ?? 0, k = parseNum($('#f-k').value) ?? 0;
-      if (p <= 0 && k <= 0) { toast('Укажи белок или калории'); break; }
-      if (p > 500 || k > 10000) { toast('Слишком большое число'); break; }
-      if (state.demo) clearDemo(false);
-      state.food.push({ id: L.uid(), date: new Date().toISOString(), title: title.slice(0, 80), protein: p, kcal: k }); save(); render(); break;
+    case 'preset': addFood(L.FOOD_PRESETS[+el.dataset.i], el.dataset.i); break;
+    case 'del-food': {
+      const food = state.food.find((f) => f.id === el.dataset.id);
+      if (food) confirmSheet('Удалить продукт?', `«${food.title}» исчезнет из дневника питания.`, 'Удалить', () => {
+        state.food = state.food.filter((f) => f.id !== food.id);
+        save(); render();
+        $('#f-title')?.focus({ preventScroll: true });
+        toast('Продукт удалён');
+      });
+      break;
     }
-    case 'del-food': state.food = state.food.filter((f) => f.id !== el.dataset.id); save(); render(); break;
     case 'rest': state.settings.restSeconds = +el.dataset.s; save(); render(); break;
     case 'play': startPlayer(el.dataset.id); break;
     case 'tpl-start': startTemplate(el.dataset.id); break;
@@ -2835,6 +2994,7 @@ document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (cloudConfig && !cloud?.user()) return;
   if (el.id === 'ai-input') { aiState.draft = el.value; autoGrow(); return; }
+  if (el.id === 'catalog-search') { ui.catalogQuery = el.value; filterCatalog(el.value); return; }
   if (el.id === 'gym-q') {
     ui.gymQ = el.value;
     const q = el.value.trim().toLowerCase();
@@ -2868,7 +3028,10 @@ document.addEventListener('input', (ev) => {
     lockUpdate();
   } else if (el.dataset.win) {
     const k = el.dataset.win;
-    if (k === 'title') w.title = el.value.slice(0, 80) || 'Тренировка';
+    if (k === 'title') {
+      w.title = el.value.slice(0, 80) || 'Тренировка';
+      $('#workout-title').textContent = w.title;
+    }
     else if (k === 'note') w.note = el.value.slice(0, 2000);
     else if (k === 'date') { const d = new Date(el.value); if (!Number.isNaN(+d)) w.date = d.toISOString(); }
     else if (k === 'durationMinutes') { const v = parseNum(el.value); w.durationMinutes = v != null && v > 0 && v <= 1440 ? Math.round(v) : null; }
@@ -3012,7 +3175,7 @@ async function startCloud() {
       state = L.emptyState();
       $('.tabbar').hidden = true;
       $('#tabs').replaceChildren();
-      $('#timer').hidden = true;
+      ui.timer = null; drawTimer();
       $('#app').innerHTML = '<header class="top"><h1>Форма</h1></header><main class="view"><p role="status">Сессия завершена</p></main>';
     },
     storageError: (message) => toast(message || 'Не удалось записать защищённый кеш. Сохрани резервную копию.'),
@@ -3028,7 +3191,7 @@ async function startCloud() {
       closeSheet();
       $('#app').inert = true;
       $('.tabbar').hidden = true;
-      document.querySelector('#timer').hidden = true;
+      ui.timer = null; drawTimer();
       cloud.stop({ signOut: false, forceLock: true }).then((saved) => {
         if (saved) location.reload();
         else {

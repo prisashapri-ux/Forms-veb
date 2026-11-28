@@ -1,4 +1,4 @@
-import { emptyState, cleanChats, cleanMachine, cleanTemplate, readBackup, validTheme, GOALS } from './logic.js';
+import { emptyState, cleanChats, cleanMachine, cleanTemplate, foodDetails, readBackup, validTheme, GOALS } from './logic.js';
 
 const groups = [
   ['workouts', 'workout', 'id'], ['measurements', 'measurement', 'day'], ['food', 'food', 'id'],
@@ -69,7 +69,7 @@ function cleanPayload(kind, id, value, catalogMachineIds) {
   if (kind === 'food') {
     const { date, title, protein, kcal } = value;
     if (!/^[-\w]{1,100}$/.test(id) || Number.isNaN(Date.parse(date)) || typeof title !== 'string' || !Number.isFinite(protein) || !Number.isFinite(kcal)) return null;
-    return { id, date, title, protein, kcal };
+    return { id, date, title, protein, kcal, ...foodDetails(value) };
   }
   if (kind === 'measurement') {
     const { values, dailyCalories, idealWeight, toIdealWeight, toIdealFat, toIdealMuscle, age, heightCm, ranges,
