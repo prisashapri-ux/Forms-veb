@@ -59,3 +59,17 @@ test('копия переносит историю ИИ, миниатюры и �
   assert.equal(back.aiChats[0].msgs[1].planned[0], back.workouts[0].id);
   assert.equal(L.readBackup({ version:2, measurements:[], workouts:[] }, {}, s.aiChats).aiChats.length, 1);
 });
+
+test('демо разрешено с упражнениями из базы зала, но блокируется пользовательскими данными', () => {
+  const s = L.emptyState();
+  const machine = { exercise: 'Тяга блока', exercises: [{ name: 'Жим в тренажёре' }] };
+  s.exercises.push({ name: 'Тяга блока', group: 'back', isCustom: true, note: '' });
+  s.exercises.push({ name: 'Жим в тренажёре', group: 'chest', isCustom: true, note: '' });
+  assert.equal(L.canLoadDemo(s, [machine]), true);
+  assert.equal(L.canLoadDemo(s, []), false);
+  s.exercises[0].note = 'мой вес';
+  assert.equal(L.canLoadDemo(s, [machine]), false);
+  s.exercises[0].note = '';
+  s.food.push({ id: 'synthetic-food' });
+  assert.equal(L.canLoadDemo(s, [machine]), false);
+});

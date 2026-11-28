@@ -447,6 +447,15 @@ export function emptyState() {
   };
 }
 
+/** Демо можно загрузить в пустой дневник, даже если база «Моего зала» добавила свои упражнения. */
+export function canLoadDemo(state, machines = []) {
+  if (state.measurements?.length || state.workouts?.length || state.food?.length || state.templates?.length) return false;
+  const machineExercises = new Set(machines.flatMap((m) => [m.exercise, ...(m.exercises || []).map((e) => e.name)])
+    .filter(Boolean).map((name) => String(name).toLocaleLowerCase('ru')));
+  return !(state.exercises || []).some((exercise) => exercise.note ||
+    (exercise.isCustom && !machineExercises.has(String(exercise.name).toLocaleLowerCase('ru'))));
+}
+
 // Swift .iso8601 не понимает доли секунды.
 const iso = (d) => toDate(d).toISOString().replace(/\.\d{3}Z$/, 'Z');
 

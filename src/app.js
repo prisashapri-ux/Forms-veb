@@ -2640,12 +2640,17 @@ document.addEventListener('click', (ev) => {
       });
       break;
     case 'load-demo':
-      if (state.measurements.length || state.workouts.length || state.food.length || state.templates?.length ||
-          state.exercises.some((exercise) => exercise.isCustom || exercise.note)) {
+      if (!L.canLoadDemo(state, machines())) {
         toast('Примерные данные показываются только в пустом приложении'); break;
       }
       {
         const demo = demoState();
+        const machineExerciseNames = new Set(machines().flatMap((m) => [m.exercise, ...(m.exercises || []).map((e) => e.name)])
+          .filter(Boolean).map((name) => String(name).toLocaleLowerCase('ru')));
+        const gymExercises = state.exercises.filter((exercise) => exercise.isCustom && !exercise.note &&
+          machineExerciseNames.has(String(exercise.name).toLocaleLowerCase('ru')));
+        const demoNames = new Set(demo.exercises.map((exercise) => exercise.name.toLocaleLowerCase('ru')));
+        demo.exercises.push(...gymExercises.filter((exercise) => !demoNames.has(exercise.name.toLocaleLowerCase('ru'))));
         state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds }, aiChats: state.aiChats, machines: state.machines };
       } save(); render(true); break;
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
