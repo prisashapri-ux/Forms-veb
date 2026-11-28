@@ -4,7 +4,7 @@ import { animationVideoMarkup, mediaGalleryMarkup } from './media.js';
 import { MACHINE_VIDEO } from './machine-media.js';
 import { CATALOG } from './catalog.js';
 import { lineChart, barChart, dualChart, normScale, sparkline, rings } from './charts.js';
-import { loadState, saveState, flush, clearState, persist, replaceStateWithSnapshot, loadSnapshot } from './store.js';
+import { loadState, saveState, flush as flushLocal, clearState, persist, replaceStateWithSnapshot, loadSnapshot } from './store.js';
 import { parsePdf, InBodyError } from './parser.js';
 import { demoState } from './demo.js';
 import { figureSVG } from './figures.js';
@@ -13,6 +13,9 @@ import { PULLUP_CATALOG } from './extras.js';
 import * as AI from './ai.js';
 import { openTour, tourOpen } from './tour.js';
 import { parseRoute, TAB_OF } from './navigation.js';
+import cloudConfig from './cloud-config.js';
+import { backupLimit, project, readStableBackup } from './sync.js';
+import { decryptBackup, encryptBackup } from './vault.js';
 
 Object.assign(CATALOG, HOME_CATALOG, PULLUP_CATALOG);
 
@@ -75,7 +78,17 @@ const TIP_ICON = { progress: 'trend', recovery: 'moon', balance: 'scaleBal', bod
 let state = L.emptyState();
 const ui = { gymQ: '', gymG: '', calMonth: null, bodyMetric: 'weight', segMode: 'muscle', period: 28, timer: null, pdfjs: null };
 
-function save() { saveState(state); }
+let cloud = null;
+let cloudGym = null;
+let authView = 'login';
+let vaultNeedsPassword = false;
+let syncState = 'pending';
+
+function save() {
+  if (!cloudConfig) saveState(state);
+  else cloud?.save(state);
+}
+function flush() { return cloudConfig ? cloud?.flush() || Promise.resolve(true) : flushLocal(); }
 let snapAt = null; // когда сделана копия перед последним восстановлением из файла
 addEventListener('forma-save-failed', () => toast('Не получилось сохранить: память браузера заполнена. Сохрани копию в Настройках.'));
 const groupOf = (name) => L.groupOfIn(state, name);
@@ -188,10 +201,12 @@ const TABS = [
 const TAB_TITLE = { today: 'Сегодня', body: 'Прогресс', diary: 'Тренировки', gym: 'Тренажёры', home: 'Дома', ai: 'ИИ-тренер', analytics: 'Динамика', food: 'Питание', profile: 'Профиль' };
 
 function render(scrollTop = false) {
+  if (cloudConfig && !cloud?.user()) return;
+  $('.tabbar').hidden = false;
   const r = route();
   const views = { today: viewToday, profile: viewProfile, body: viewBody, diary: viewDiary, w: viewWorkout, programs: viewPrograms, catalog: viewCatalog, home: viewHome, plan: viewPlan, build: viewBuild, gym: viewGym, calendar: viewCalendar, advisor: viewAdvisor, ai: viewAI, analytics: viewAnalytics, ex: viewExercise, food: viewFood, settings: viewSettings };
   const v = views[r.name](r.arg);
-  if (r.name === 'settings' && r.arg === 'ai') setTimeout(() => { $('#ai-settings')?.scrollIntoView({ block: 'start' }); $('#ai-key')?.focus(); }, 0);
+  if (r.name === 'settings' && r.arg === 'ai') setTimeout(() => { $('#ai-settings')?.scrollIntoView({ block: 'start' }); }, 0);
   const y = scrollY;
   const tab = TAB_OF[r.name];
   document.documentElement.dataset.theme = L.validTheme(state.settings.theme) ? state.settings.theme : 'system';
@@ -207,6 +222,7 @@ function render(scrollTop = false) {
   if (scrollTop) scrollTo(0, 0); else scrollTo(0, y);
   if (scrollTop && !tourOpen()) $('#view').focus({ preventScroll: true });
   v.after?.();
+  updateSyncStatus();
   lockUpdate();
 }
 
@@ -815,7 +831,7 @@ function newWorkout(fromProgram = null, dayIndex = 0, day = null) {
     const [y, m, d] = day.split('-').map(Number);
     const at = new Date(); at.setFullYear(y, m - 1, d);
     w.date = at.toISOString();
-  }
+  } else if (cloudConfig) w.startedAt = w.date;
   state.workouts.push(w);
   save();
   go(`w-${w.id}`);
@@ -965,7 +981,7 @@ let gymTried = false;
 function viewGym() {
   const all = machines();
   if (!all.length && !gymSyncing && !gymTried) { gymTried = true; setTimeout(() => syncGymBase(true), 0); }
-  const hasKey = !!AI.getKey();
+  const hasKey = !!AI.available();
   const q = ui.gymQ.trim().toLowerCase();
   const groups = [...new Set(all.map((m) => m.group))].filter((g) => L.GROUPS[g]).sort((a, b) => Object.keys(L.GROUPS).indexOf(a) - Object.keys(L.GROUPS).indexOf(b));
   const list = all.filter((m) => !ui.gymG || m.group === ui.gymG || m.exercises?.some((x) => x.group === ui.gymG)).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
@@ -994,7 +1010,7 @@ async function gymFind() {
       const { image, thumb: small } = await aiPhotoFrom(f);
       const photo = await shrinkPhoto(image, 360);
       const refs = machines().filter((x) => x.photo).slice(0, 20);
-      const r = await AI.identifyMachine(image, refs, state.exercises.map((e) => e.name));
+      const r = await AI.identifyMachine(image, refs, state.exercises.map((e) => e.name), cloud?.invokeAI);
       void small;
       if (r.match != null) { machineSheet(refs[r.match], { found: true }); return; }
       const ex = state.exercises.find((e) => e.name.toLowerCase() === r.exercise.toLowerCase());
@@ -1083,13 +1099,13 @@ let cardioBusy = null;
 function cardioPhoto(w, ei) {
   const E = w.exercises[ei];
   if (!E) return;
-  if (!AI.getKey()) { toast('Подключи DeepSeek во вкладке «ИИ», чтобы читать табло'); return; }
+  if (!AI.available()) { toast('Распознавание табло временно отключено'); return; }
   pickFile('image/*', async (f) => {
     const busy = `${w.id}:${ei}`;
     cardioBusy = busy; render();
     try {
       const { image } = await aiPhotoFrom(f);
-      const r = await AI.readCardioDisplay(image, E.name);
+      const r = await AI.readCardioDisplay(image, E.name, cloud?.invokeAI);
       // Пока ИИ читал табло, данные могли перечитаться: берём тренировку и упражнение заново по id и имени.
       const cw = state.workouts.find((x) => x.id === w.id) || w;
       const CE = cw.exercises[ei]?.name === E.name ? cw.exercises[ei] : cw.exercises.find((x) => x.name === E.name) || E;
@@ -1190,8 +1206,8 @@ function finishWorkout(w, how) {
 function viewWorkout(id) {
   const w = state.workouts.find((x) => x.id === id);
   if (!w) return { title: 'Тренировка', top: topBack('#diary', 'Тренировка'), html: '<section class="card empty"><h2>Тренировка не найдена</h2><a class="btn" href="#diary">К дневнику</a></section>' };
-  // Открыл свежую тренировку = начал: секундомер стартует сам. Запланированная ждёт кнопки «Начать».
-  if (!w.finishedAt && !w.planned && !w.startedAt && Math.abs(Date.now() - toDate(w.date)) < 3 * 3600000) { w.startedAt = new Date().toISOString(); save(); }
+  // В локальной версии открытие свежей тренировки запускает таймер. В облачной версии запуск — явное действие.
+  if (!cloudConfig && !w.finishedAt && !w.planned && !w.startedAt && Math.abs(Date.now() - toDate(w.date)) < 3 * 3600000) { w.startedAt = new Date().toISOString(); save(); }
   const blocks = w.exercises.map((e, ei) => {
     const g = groupOf(e.name);
     const prev = L.previousEntry(doneWs(), e.name, w.date, w.id);
@@ -1233,7 +1249,7 @@ function viewWorkout(id) {
     html: `${w.planned ? `<section class="card plan-card"><div><b>Запланирована на ${esc(fmtDay(w.date))}, ${esc(toDate(w.date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }))}</b>
           <div class="small muted">${w.exercises.length ? `Займёт ${estText(estWorkout(w))}. ` : ''}Время можно поменять ниже. Напоминание придёт из календаря iPhone.</div></div>
           <div class="grid2"><button class="btn" data-act="w-start">${icon.play} Начать сейчас</button><button class="btn secondary" data-act="w-remind">${icon.bell} Напомнить</button></div></section>`
-        : !w.finishedAt && w.startedAt ? `<section class="card w-clock-card"><span class="w-clock-ic">${icon.clock}</span><span class="grow"><span class="small muted">Идёт тренировка${w.exercises.length ? ` · план ${estText(estWorkout(w))}` : ''}</span><b id="w-clock" class="num">${clockText(w)}</b></span><button class="btn small" data-act="finish">${icon.check} Завершить</button></section>${lockCard(w)}` : ''}
+        : !w.finishedAt && w.startedAt ? `<section class="card w-clock-card"><span class="w-clock-ic">${icon.clock}</span><span class="grow"><span class="small muted">Идёт тренировка${w.exercises.length ? ` · план ${estText(estWorkout(w))}` : ''}</span><b id="w-clock" class="num">${clockText(w)}</b></span><button class="btn small" data-act="finish">${icon.check} Завершить</button></section>${lockCard(w)}` : cloudConfig && !w.finishedAt ? '<section class="card"><button class="btn block" data-act="w-start">Запустить таймер тренировки</button></section>' : ''}
       <section class="card stack">
         <div class="field"><label for="w-title">Название</label><input id="w-title" data-win="title" value="${esc(w.title)}"></div>
         <div class="grid2 dt"><div class="field"><label for="w-date">Дата и время</label><input id="w-date" type="datetime-local" data-win="date" value="${dateVal}"></div>
@@ -1958,7 +1974,7 @@ const aiChats = () => (aiState.chats ||= L.cleanChats(state.aiChats));
 function saveAIChats() {
   state.aiChats = L.cleanChats(aiChats());
   save();
-  flush().then(ok => { if (ok) AI.clearLegacyChats(); });
+  if (!cloudConfig) flush().then(ok => { if (ok) AI.clearLegacyChats(); });
 }
 function resetAIFromState() {
   aiState.chats = null; aiState.id = null; aiState.draft = ''; aiState.photo = null;
@@ -1966,12 +1982,12 @@ function resetAIFromState() {
 const aiCurrent = () => aiChats().find((c) => c.id === aiState.id) || null;
 
 function viewAI() {
-  const hasKey = !!AI.getKey();
+  const hasKey = !!AI.available();
   const chat = aiCurrent();
   const thinking = AI.isThinking();
   const inChat = !!chat?.msgs.length;
-  const notice = '<p class="premium-notice">При запросе выбранные фото, сообщения и сводка дневника отправляются в DeepSeek. Нужен API-ключ, условия и тарифы определяет DeepSeek.</p>';
-  let body = hasKey ? 'Чем помочь сегодня?' : 'Подключи DeepSeek, чтобы отправлять сообщения. Сохранённые разговоры доступны в истории.';
+  const notice = '<p class="premium-notice">Отправка запросов в DeepSeek отключена. История разговоров доступна в приложении.</p>';
+  let body = hasKey ? 'Чем помочь сегодня?' : 'ИИ-тренер временно отключён. Сохранённые разговоры доступны в истории.';
   if (!inChat) body = `<div class="bubble">${body}</div>`;
   else {
     body = `${chat.msgs.map((m, i) => {
@@ -1990,10 +2006,10 @@ function viewAI() {
     <button class="x" data-act="ai-photo-x" aria-label="Убрать фото">${icon.x}</button></div>` : '';
   const composer = `<div class="premium-compose">
     <textarea id="ai-input" aria-label="Сообщение тренеру" rows="1" placeholder="Спроси тренера…" ${!hasKey || aiState.busy ? 'disabled' : ''}>${esc(aiState.draft)}</textarea>
-    <button class="premium-send" data-act="${hasKey ? 'ai-send' : 'ai-key'}" aria-label="${hasKey ? 'Отправить' : 'Подключить DeepSeek'}" ${aiState.busy ? 'disabled' : ''}>↑</button>
+    <button class="premium-send" data-act="${hasKey ? 'ai-send' : 'ai-key'}" aria-label="${hasKey ? 'Отправить' : 'Статус ИИ-тренера'}" ${aiState.busy ? 'disabled' : ''}>↑</button>
   </div>`;
   const options = `<div class="premium-ai-options">
-    <button class="premium-secondary" data-act="ai-key">${hasKey ? 'Ключ DeepSeek' : 'Подключить DeepSeek'}</button>
+    <button class="premium-secondary" data-act="ai-key">${hasKey ? 'Статус ИИ-тренера' : 'Статус ИИ-тренера'}</button>
     ${hasKey ? `<button class="premium-secondary" data-act="ai-think" aria-pressed="${thinking}">${icon.bolt} Думающая</button>
     <details><summary>Что видит ИИ</summary><pre class="summary-pre">${esc(aiSummaryNow())}
 
@@ -2136,17 +2152,18 @@ function fitViewport() {
   const vv = window.visualViewport;
   const editing = isEditing();
   const key = matchMedia('(orientation: portrait)').matches ? 'p' : 'l';
-  if (!editing) fullH[key] = Math.max(fullH[key] || 0, innerHeight, vv ? Math.round(vv.height) : 0);
-  const full = fullH[key] || innerHeight;
-  const h = editing ? (vv ? vv.height : innerHeight) : full;
   const off = vv ? vv.offsetTop : 0;
+  const viewportHeight = Math.max(innerHeight, vv ? Math.round(vv.height) : 0);
+  // A normal window resize supersedes the old measurement. Only retain it
+  // while the keyboard is active or Safari is still shifting the visual viewport.
+  if (!editing && off <= 30) fullH[key] = viewportHeight;
+  const full = fullH[key] || viewportHeight;
+  const h = editing ? (vv ? vv.height : innerHeight) : full;
   const root = document.documentElement.style;
   root.setProperty('--vvh', `${Math.round(h)}px`);
   root.setProperty('--vvt', `${Math.round(editing ? off : 0)}px`);
-  // сдвиг закреплённых снизу элементов: ноль, пока всё в порядке
-  // панель Safari сворачивается на ~100 px — это не поломка; клавиатура выше 250 px
   const lost = full - innerHeight > 180 ? full - innerHeight : 0;
-  const shift = editing ? 0 : Math.min(700, lost + (off > 30 ? off : 0));
+  const shift = !editing && off > 30 ? Math.min(700, lost + off) : 0;
   root.setProperty('--vfix', `${Math.round(shift)}px`);
   document.body.classList.toggle('kb', editing && full - h > 120);
   if (document.body.classList.contains('chat-mode') && scrollY) scrollTo(0, 0);
@@ -2167,14 +2184,7 @@ function autoGrow() {
 }
 
 function aiKeySheet() {
-  const k = AI.getKey();
-  openSheet({
-    title: 'Ключ DeepSeek', left: 'Закрыть',
-    body: `<p class="small muted" style="margin:0">Сейчас подключён ключ ${k ? `<b>${esc(k.slice(0, 5))}…${esc(k.slice(-4))}</b>` : 'не задан'}. Новый ключ создай на <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com → API keys</a> и вставь сюда.</p>
-      <input data-ai-key class="search" type="password" autocomplete="off" spellcheck="false" placeholder="Новый ключ sk-…" aria-label="Новый ключ API">
-      <button class="btn block" data-act="ai-save" style="background:var(--accent)">Проверить и заменить</button>
-      ${k ? '<button class="btn danger block" data-act="ai-forget">Удалить ключ</button>' : ''}`,
-  });
+  openSheet({ title: 'ИИ-тренер', left: 'Закрыть', body: '<p class="small muted">Внешние запросы отключены. Сохранённые разговоры доступны в истории.</p>' });
 }
 
 function aiHistory() {
@@ -2195,7 +2205,7 @@ function aiHistory() {
 async function aiSend(text) {
   const photo = text == null ? aiState.photo : null;
   const q = String(text ?? $('#ai-input')?.value ?? '').trim() || (photo ? 'Что это за тренажёр, как на нём заниматься и с каким весом мне начать?' : '');
-  if (!q || aiState.busy || !AI.getKey()) return;
+  if (!q || aiState.busy || !AI.available()) return;
   let chat = aiCurrent();
   if (!chat) { chat = { id: L.uid(), title: AI.chatTitle(photo && !$('#ai-input')?.value.trim() ? 'Фото тренажёра' : q), created: Date.now(), updated: Date.now(), msgs: [] }; aiChats().push(chat); aiState.id = chat.id; }
   chat.msgs.push(photo ? { role: 'user', text: q.slice(0, 4000), image: photo.image, thumb: photo.thumb } : { role: 'user', text: q.slice(0, 4000) });
@@ -2212,7 +2222,7 @@ async function aiRun(chat) {
   const model = AI.getMode();
   try {
     const names = state.exercises.map((e) => e.name);
-    const answer = await AI.ask(chat.msgs.filter((m) => !m.error).map(({ role, text, image, thumb }) => ({ role, text, image, thumb })), aiSummaryNow(), fetch, names, machines(), aiPlannedNow());
+    const answer = await AI.ask(chat.msgs.filter((m) => !m.error).map(({ role, text, image, thumb }) => ({ role, text, image, thumb })), aiSummaryNow(), cloud?.invokeAI, names, machines(), aiPlannedNow());
     chat.msgs.push({ role: 'assistant', text: answer, model });
   } catch (e) {
     chat.msgs.push({ role: 'assistant', text: e.message, error: true });
@@ -2473,7 +2483,7 @@ async function appUpdate() {
   toast('Обновляю…');
   if (!(await flush())) { toast('Сначала сохрани резервную копию: данные не записаны'); return; }
   try { await (await navigator.serviceWorker?.getRegistration())?.update(); } catch { /* без сервис-воркера */ }
-  try { for (const k of await caches.keys()) await caches.delete(k); } catch { /* кэша нет */ }
+  try { for (const k of await caches.keys()) if (k.startsWith('forma-')) await caches.delete(k); } catch { /* кэша нет */ }
   setTimeout(() => location.reload(), 400);
 }
 
@@ -2486,23 +2496,22 @@ function viewSettings() {
       <section class="card stack"><h2>Обучение</h2>
         <p class="small muted" style="margin:0">Короткий тур по разделам «Формы»: что где находится и с чего начать.</p>
         <button class="btn secondary" data-act="tour">Пройти обучение</button></section>
+      ${cloud?.user() ? accountSettings() : ''}
       <section class="card stack"><h2>Резервная копия</h2>
-        <p class="small muted" style="margin:0">Данные дневника сохранены в браузере: ${counts}. Копия в файле переносится между телефонами и в iOS-приложение «Форма», и обратно.</p>
+        <p class="small muted" style="margin:0">В дневнике ${counts}. Обычная JSON-копия подходит для iOS-версии «Формы». Для личных данных используй копию с парольной фразой.</p>
         ${state.settings.lastBackup ? `<p class="small muted" style="margin:0">Последняя копия: ${fmtDay(state.settings.lastBackup)}.</p>` : ''}
-        <button class="btn" data-act="export">Сохранить копию</button>
-        <button class="btn secondary" data-act="import-backup">Восстановить из копии</button>
+        <button class="btn" data-act="export-encrypted">Сохранить защищённую копию</button>
+        <button class="btn secondary" data-act="export">Сохранить обычный JSON</button>
+        <button class="btn secondary" data-act="import-backup">${cloudConfig ? 'Добавить данные из копии' : 'Восстановить из копии'}</button>
         ${snapAt ? `<button class="btn ghost" data-act="undo-restore">Вернуть данные, какими они были до восстановления ${fmtDay(snapAt, false)}</button>` : ''}</section>
-      <section class="card stack" id="ai-settings"><h2>ИИ-советник (DeepSeek)</h2>
-        <p class="small muted" style="margin:0">Чтобы задавать вопросы советнику, нужен свой ключ API DeepSeek. Создай его на <a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com</a>. Тарифы и доступность определяет DeepSeek. Ключ хранится только в этом браузере и не попадает в резервную копию.</p>
-        <div class="field"><label for="ai-key">Ключ API</label><input id="ai-key" type="password" autocomplete="off" spellcheck="false" placeholder="sk-…" value="${esc(AI.getKey())}"></div>
-        <div class="seg">${AI.MODES.map(([m, t]) => `<button class="${AI.getMode() === m ? 'on' : ''}" data-act="ai-model" data-m="${m}">${t}</button>`).join('')}</div>
-        <p class="small muted" style="margin:0">«Быстрая» отвечает за секунды. «Думающая» рассуждает дольше и стоит дороже, зато точнее в сложных вопросах. Серверы DeepSeek находятся в Китае.</p>
-        <div class="grid2"><button class="btn" data-act="ai-save">Сохранить ключ</button>${AI.getKey() ? '<button class="btn danger" data-act="ai-forget">Удалить ключ</button>' : '<span></span>'}</div></section>
+      <section class="card stack" id="ai-settings"><h2>ИИ-советник</h2>
+        <p class="small muted" style="margin:0">Запросы в DeepSeek отключены. История разговоров остаётся доступной.</p>
+        ${AI.hasLegacyKey() ? '<button class="btn danger" data-act="ai-forget">Удалить прежний ключ с устройства</button>' : ''}</section>
       <section class="card stack"><h2>Таймер отдыха</h2><div class="seg">${[60, 90, 120, 180].map((s) => `<button class="${state.settings.restSeconds === s ? 'on' : ''}" data-act="rest" data-s="${s}">${s < 120 ? `${s} с` : `${s / 60} мин`}</button>`).join('')}</div>
         <p class="small muted" style="margin:0">Запускается, когда отмечаешь подход выполненным.</p></section>
-      <section class="card stack"><h2>Данные</h2>${state.demo ? '<button class="btn secondary" data-act="clear-demo">Удалить примерные данные</button>' : '<button class="btn ghost" data-act="load-demo">Показать примерные данные</button>'}
+${!cloudConfig ? `      <section class="card stack"><h2>Данные</h2>${state.demo ? '<button class="btn secondary" data-act="clear-demo">Удалить примерные данные</button>' : '<button class="btn ghost" data-act="load-demo">Показать примерные данные</button>'}
         <button class="btn danger" data-act="erase">Стереть всё</button></section>
-      <section class="card stack"><h2>Обновление</h2>
+` : ''}      <section class="card stack"><h2>Обновление</h2>
         <p class="small muted" style="margin:0">Новая версия подтягивается сама при каждом запуске, если есть интернет. Ярлык переустанавливать не нужно: при удалении ярлыка iPhone стирает и данные приложения.</p>
         <button class="btn secondary" data-act="app-update">Обновить сейчас</button></section>
       <p class="small muted" style="text-align:center">Форма для браузера · версия ${esc(APP_VERSION)}</p>`,
@@ -2549,9 +2558,12 @@ async function syncGymBase(force = false) {
     const json = await res.json();
     const v = String(json.version || '');
     if (!v || (state.settings.gymBase === v && machines().length && !force)) return;
+    if (cloudConfig && !cloud?.user()) return;
+    if (cloudConfig) cloudGym = json;
     const r = applyMachines(json);
     state.settings.gymBase = v;
-    save(); render();
+    if (!cloudConfig) save();
+    render();
     if (r.added || r.removed) toast([r.added ? `Тренажёры: +${r.added}` : '', r.removed ? `убрано дублей: ${r.removed}` : ''].filter(Boolean).join(', '));
   } catch { if (force) toast('Не получилось загрузить, проверь интернет'); /* иначе попробуем в следующий раз */ } finally {
     gymSyncing = false;
@@ -2559,38 +2571,89 @@ async function syncGymBase(force = false) {
   }
 }
 
-async function exportBackup() {
-  const json = JSON.stringify(L.makeBackup(state), null, 2);
-  const name = `forma-${dayKey(new Date())}.json`;
-  const file = new File([json], name, { type: 'application/json' });
-  state.settings.lastBackup = new Date().toISOString();
-  save();
+async function exportBackup(password = '', source = state) {
   try {
-    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: 'Резервная копия «Формы»' }); render(); return; }
-  } catch (e) { if (e?.name === 'AbortError') return; }
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  document.body.append(a); a.click(); a.remove();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
-  toast('Копия сохранена в «Загрузки»');
-  render();
+    const raw = JSON.stringify(L.makeBackup(source), null, 2);
+    if (new TextEncoder().encode(raw).length > backupLimit) throw new Error('Копия больше 20 МБ.');
+    const json = password ? await encryptBackup(raw, password) : raw;
+    const name = `forma-${dayKey(new Date())}${password ? '-protected' : ''}.json`;
+    await shareFile(json, name, 'Резервная копия «Формы»');
+    if (source === state) {
+      state.settings.lastBackup = new Date().toISOString();
+      save(); render();
+    }
+  } catch (error) { toast(error.message || 'Не удалось сохранить копию.'); }
 }
 
-function importBackup(file) {
-  file.text().then((text) => {
-    let next;
-    try { next = L.readBackup(text, state.settings, state.aiChats); } catch (e) { toast(e.message); return; }
-    confirmSheet('Восстановить копию?', `В копии ${next.measurements.length} замеров, ${next.workouts.length} тренировок и ${next.food.length} записей еды. После восстановления: ${next.aiChats.length} разговоров ИИ. Текущие данные в браузере заменятся.`, 'Заменить данные', () => {
-      if (aiState.busy) { toast('Дождись ответа ИИ и повтори восстановление'); return; }
-      replaceStateWithSnapshot(state, next).then((ok) => {
-        if (!ok) { toast('Не удалось безопасно восстановить копию. Текущие данные не заменены.'); return; }
-        snapAt = new Date().toISOString();
-        state = next; resetAIFromState(); go('body'); render(true);
-        toast('Данные восстановлены. Вернуть как было можно в Настройках');
+function passphraseSheet(title, action, callback, minimum = 1) {
+  openSheet({
+    title, right: action,
+    body: `<div class="field"><label for="backup-phrase">Парольная фраза</label><input type="password" id="backup-phrase" autocomplete="off" maxlength="512"></div>
+      ${minimum > 1 ? `<p class="small muted">Выбери отдельную фразу длиной от ${minimum} символов. Она понадобится для восстановления копии.</p>` : ''}`,
+    onRight: (sheet) => {
+      const password = sheet.querySelector('#backup-phrase').value;
+      if (password.length < minimum) { toast('Проверь длину парольной фразы'); return; }
+      closeSheet();
+      callback(password);
+    },
+  });
+}
+
+async function importBackup(file) {
+  try {
+    if (file.size > 28000000) throw new Error('Файл слишком большой.');
+    const text = await file.text();
+    if (JSON.parse(text)?.format === 'forma-encrypted-backup') {
+      passphraseSheet('Защищённая копия', 'Открыть', async (password) => {
+        try { await importBackupText(await decryptBackup(text, password)); }
+        catch (error) { toast(error.message); }
       });
+    } else await importBackupText(text);
+  } catch (error) { toast(error instanceof SyntaxError ? 'Файл не читается: это не JSON.' : error.message); }
+}
+
+async function importBackupText(text) {
+  if (cloudConfig) return previewCloudImport(await readStableBackup(text));
+  let next;
+  try { next = L.readBackup(text, state.settings, state.aiChats); } catch (error) { toast(error.message); return; }
+  confirmSheet('Восстановить копию?', `В копии ${next.measurements.length} замеров, ${next.workouts.length} тренировок и ${next.food.length} записей еды. После восстановления: ${next.aiChats.length} разговоров ИИ. Текущие данные в браузере заменятся.`, 'Заменить данные', () => {
+    if (aiState.busy) { toast('Дождись ответа ИИ и повтори восстановление'); return; }
+    replaceStateWithSnapshot(state, next).then((ok) => {
+      if (!ok) { toast('Не удалось безопасно восстановить копию. Текущие данные не заменены.'); return; }
+      snapAt = new Date().toISOString();
+      state = next; resetAIFromState(); go('body'); render(true);
+      toast('Данные восстановлены. Вернуть как было можно в Настройках');
     });
   });
+}
+
+function previewCloudImport(source) {
+  try {
+    if (source.demo) { toast('Для переноса выбери копию своих данных.'); return; }
+    const owner = cloud.user();
+    if (!owner) return;
+    const records = project(source, { catalogMachineIds: new Set(cloudConfig.catalogMachineIds) });
+    const plan = cloud.preview(records);
+    openSheet({
+      title: 'Добавить записи из копии',
+      body: `<p class="small">Аккаунт назначения · <strong>${esc(owner.email)}</strong></p>
+        <p class="small">В источнике ${source.workouts.length} тренировок, ${source.measurements.length} замеров, ${source.food.length} записей питания и ${source.aiChats.length} разговоров.</p>
+        <p class="small">Добавится ${plan.added.length} записей. Уже совпадают ${plan.identical}. Различаются при совпадающем идентификаторе ${plan.differences.length}, эти записи нужно сверить вручную.</p>
+        <button class="btn block" data-import-source>Добавить записи</button>`,
+      onOpen: (sheet) => {
+        sheet.querySelector('[data-import-source]').addEventListener('click', async (event) => {
+          const button = event.currentTarget;
+          button.disabled = true;
+          if (cloud.user()?.id !== owner.id) return;
+          const result = await cloud.import(source, records);
+          closeSheet();
+          cloud.refreshView();
+          if (!result) { toast('Не удалось записать перенос в защищённый кеш.'); return; }
+          toast(`В очереди синхронизации ${result.added.length}. Совпали ${result.identical}. Требуют сверки ${result.differences.length}.`);
+        });
+      },
+    });
+  } catch (error) { toast(error.message); }
 }
 
 function clearDemo(rerender = true) {
@@ -2604,7 +2667,7 @@ function clearDemo(rerender = true) {
 // ───────── События ─────────
 document.addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-act]');
-  if (!el) return;
+  if (!el || (cloudConfig && !cloud?.user())) return;
   const act = el.dataset.act;
   const w = currentWorkout();
   const E = w && el.dataset.e != null ? w.exercises[+el.dataset.e] : null;
@@ -2613,7 +2676,20 @@ document.addEventListener('click', (ev) => {
     case 'go': ev.preventDefault(); go(el.dataset.to); break;
     case 'import-pdf': pickFile('application/pdf,.pdf', importPdf); break;
     case 'import-backup': pickFile('application/json,.json', importBackup); break;
-    case 'export': exportBackup(); break;
+    case 'cloud-sync': cloud.requestSync(); break;
+    case 'cloud-conflicts': viewConflicts(); break;
+    case 'cloud-logout':
+      confirmSheet('Выйти из аккаунта?', 'Несинхронизированные записи останутся в защищённом кеше этого аккаунта.', 'Выйти', async () => {
+        if (await cloud.stop()) location.reload();
+        else toast('Не удалось сохранить записи. Сохрани резервную копию перед выходом.');
+      }, false);
+      break;
+    case 'export':
+      confirmSheet('Сохранить обычный JSON?', 'В этом файле будут личные данные в открытом виде. Храни его в безопасном месте.', 'Сохранить JSON', () => exportBackup(), false);
+      break;
+    case 'export-encrypted':
+      passphraseSheet('Защищённая копия', 'Сохранить', exportBackup, 12);
+      break;
     case 'app-update': appUpdate(); break;
     case 'tour': startTour(); break;
     case 'backup-options':
@@ -2629,6 +2705,7 @@ document.addEventListener('click', (ev) => {
       }
       break;
     case 'undo-restore':
+      if (cloudConfig) break;
       confirmSheet('Вернуть прежние данные?', 'Данные станут такими, какими были до восстановления из файла. То, что ты записал после восстановления, пропадёт.', 'Вернуть', () => {
         loadSnapshot().then(async (snap) => {
           if (!snap?.state) { toast('Прежних данных не нашлось'); snapAt = null; render(); return; }
@@ -2640,6 +2717,7 @@ document.addEventListener('click', (ev) => {
       });
       break;
     case 'load-demo':
+      if (cloudConfig) { toast('Пример доступен в локальной версии приложения'); break; }
       if (!L.canLoadDemo(state, machines())) {
         toast('Примерные данные показываются только в пустом приложении'); break;
       }
@@ -2654,7 +2732,7 @@ document.addEventListener('click', (ev) => {
         state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds }, aiChats: state.aiChats, machines: state.machines };
       } save(); render(true); break;
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
-    case 'erase': confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;
+    case 'erase': if (cloudConfig) break; confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;
     case 'body-metric': ui.bodyMetric = el.dataset.m; render(); break;
     case 'seg-mode': ui.segMode = el.dataset.m; render(); break;
     case 'measurement': measurementSheet(el.dataset.day); break;
@@ -2707,9 +2785,10 @@ document.addEventListener('click', (ev) => {
     case 'w-start': {
       const workout = w || state.workouts.find((item) => item.id === el.dataset.id && item.planned);
       if (!workout) break;
+      const now = new Date().toISOString();
+      if (workout.planned) workout.date = now;
       delete workout.planned;
-      workout.date = new Date().toISOString();
-      workout.startedAt = workout.date;
+      workout.startedAt = now;
       save();
       if (w) render(); else go(`w-${workout.id}`);
       toast('Тренировка началась');
@@ -2740,24 +2819,12 @@ document.addEventListener('click', (ev) => {
     case 'ai-send': case 'ai-suggest': case 'ai-new': case 'ai-history': case 'ai-think': case 'ai-copy': case 'ai-retry':
     case 'ai-photo': case 'ai-photo-x': case 'ai-ex-add': case 'ai-ex-workout': case 'ai-ex-gym': case 'ai-plan': case 'ai-plan-all':
       ev.preventDefault(); aiAct(act, el); break;
-    case 'ai-model': AI.setMode(el.dataset.m); render(); break;
     case 'ai-key': aiKeySheet(); break;
-    case 'ai-save': {
-      const v = AI.cleanKey((el.closest('.sheet') || document).querySelector('[data-ai-key], #ai-key').value);
-      if (!v) { if (route().name === 'ai') toast('Вставь ключ'); else { AI.setKey(''); render(); toast('Ключ удалён'); } break; }
-      if (!v.startsWith('sk-')) { toast('Это не ключ DeepSeek: он начинается с sk-. Его создают на platform.deepseek.com → API keys'); break; }
-      const label = el.textContent; el.disabled = true; el.textContent = 'Проверяю ключ…';
-      AI.checkKey(v).then((r) => {
-        if (r.state === 'bad') { el.disabled = false; el.textContent = label; toast('DeepSeek не принял ключ. Он показывается только один раз при создании: создай новый ключ и скопируй его целиком'); return; }
-        AI.setKey(v); closeSheet(); render();
-        toast(r.state === 'ok' ? `Ключ работает${r.balance ? `, на счёте ${r.balance}` : ''}`
-          : r.state === 'money' ? 'Ключ верный, но на счёте DeepSeek нет денег. Пополни баланс на platform.deepseek.com'
-          : r.state === 'net' ? 'Ключ сохранён, но DeepSeek сейчас не отвечает. Проверь интернет или VPN'
-          : `Ключ сохранён, но DeepSeek ответил ошибкой ${r.status}`);
+    case 'ai-forget':
+      confirmSheet('Удалить прежний ключ?', 'Локальная копия ключа DeepSeek будет удалена из этого браузера.', 'Удалить ключ', () => {
+        AI.removeLegacyKey(); render(); toast('Локальный ключ удалён');
       });
       break;
-    }
-    case 'ai-forget': AI.setKey(''); closeSheet(); render(); toast('Ключ удалён'); break;
     case 'b-sec': case 'b-sets': case 'b-rounds': case 'b-rest': case 'b-rrest': case 'b-del': case 'b-up': case 'b-add': case 'b-save': case 'b-delete':
       builderAct(act, el); break;
     default: break;
@@ -2766,6 +2833,7 @@ document.addEventListener('click', (ev) => {
 
 document.addEventListener('input', (ev) => {
   const el = ev.target;
+  if (cloudConfig && !cloud?.user()) return;
   if (el.id === 'ai-input') { aiState.draft = el.value; autoGrow(); return; }
   if (el.id === 'gym-q') {
     ui.gymQ = el.value;
@@ -2830,25 +2898,186 @@ function startTour() {
   });
 }
 
+const syncLabels = {
+  pending: 'Есть записи в очереди', syncing: 'Синхронизация…', synced: 'Синхронизировано',
+  offline: 'Офлайн · записи сохраняются на устройстве', error: 'Не удалось синхронизировать · будет повтор',
+  conflict: 'Есть записи с разными версиями',
+};
+
+function updateSyncStatus(next = syncState) {
+  syncState = next;
+  const status = $('#cloud-status');
+  if (status) status.textContent = syncLabels[next];
+  const button = $('#cloud-conflicts');
+  if (button) button.hidden = !cloud?.conflicts().length;
+}
+
+function accountSettings() {
+  return `<section class="card stack"><h2>Аккаунт Forma</h2>
+    <p class="small" style="margin:0;overflow-wrap:anywhere">${esc(cloud.user().email)}</p>
+    <p id="cloud-status" class="muted small" role="status" style="margin:0"></p>
+    <button class="btn secondary" data-act="cloud-sync">Синхронизировать сейчас</button>
+    <button class="btn secondary" id="cloud-conflicts" data-act="cloud-conflicts" hidden>Разобрать конфликты</button>
+    <p class="small muted" style="margin:0">Чтобы перенести дневник без аккаунта, сохрани копию в прежней версии и выбери её в разделе «Резервная копия».</p>
+    <button class="btn ghost" data-act="cloud-logout">Выйти</button></section>`;
+}
+
+const recordKind = { workout: 'Тренировка', food: 'Питание', chat: 'Разговор', template: 'Программа',
+  machine: 'Тренажёр', measurement: 'Замер', exercise: 'Упражнение', setting: 'Настройка' };
+function viewConflicts() {
+  const [conflict] = cloud.conflicts();
+  if (!conflict) return;
+  const describe = (record) => record?.payload == null ? 'Удалено' : JSON.stringify(record.payload, null, 2);
+  openSheet({
+    title: `Разные версии · ${recordKind[conflict.local.kind]}`,
+    body: `<details class="card"><summary>На этом устройстве</summary><pre class="summary-pre">${esc(describe(conflict.local))}</pre></details>
+      <details class="card"><summary>На сервере</summary><pre class="summary-pre">${esc(describe(conflict.remote))}</pre></details>
+      <button class="btn block" data-conflict="local">Оставить эту версию</button>
+      <button class="btn secondary block" data-conflict="remote">Взять версию сервера</button>`,
+    onOpen: (sheet) => sheet.addEventListener('click', async (event) => {
+      const button = event.target.closest('[data-conflict]');
+      if (!button) return;
+      sheet.querySelectorAll('[data-conflict]').forEach((item) => { item.disabled = true; });
+      const ok = await cloud.resolve(conflict.id, button.dataset.conflict === 'local');
+      closeSheet();
+      cloud.refreshView();
+      if (!ok) toast('Не удалось сохранить решение');
+      else viewConflicts();
+    }),
+  });
+}
+
+function renderAuth(message = '') {
+  const app = $('#app');
+  $('.tabbar').hidden = true;
+  $('#tabs').replaceChildren();
+  document.documentElement.dataset.theme = 'system';
+  document.body.classList.remove('premium-page', 'chat-mode');
+  delete document.body.dataset.screen;
+  delete document.body.dataset.tab;
+  const login = authView === 'login';
+  const recover = authView === 'recover';
+  const title = login ? 'Вход в Forma' : recover ? 'Восстановление доступа' : 'Новый пароль';
+  app.innerHTML = `<header class="top"><h1>Форма</h1></header><main class="view"><form class="card stack" id="cloud-login">
+    <h2>${title}</h2>
+    ${login ? '<p class="small muted">Для входа нужен интернет и аккаунт, допущенный к закрытому тестированию.</p>' : ''}
+    ${login || recover ? '<div class="field"><label for="account-email">Электронная почта</label><input id="account-email" name="email" type="email" autocomplete="username" maxlength="254" required></div>' : ''}
+    ${recover ? '' : `<div class="field"><label for="account-password">${login ? 'Пароль' : 'Новый пароль'}</label><input id="account-password" name="password" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" maxlength="1024" required></div>`}
+    ${login && vaultNeedsPassword ? '<div class="field"><label for="vault-password">Прежний пароль для локальных записей</label><input id="vault-password" name="previousPassword" type="password" autocomplete="off" maxlength="1024" required></div>' : ''}
+    <p class="small" role="status" id="auth-message" style="margin:0">${esc(message)}</p>
+    <button class="btn block" type="submit">${login ? 'Войти' : recover ? 'Запросить письмо' : 'Сменить пароль'}</button>
+    <button class="btn ghost" type="button" id="auth-switch">${login ? 'Не помню пароль' : 'Ко входу'}</button>
+  </form></main>`;
+  app.querySelector('#auth-switch').onclick = () => { authView = login ? 'recover' : 'login'; vaultNeedsPassword = false; renderAuth(); };
+  const form = app.querySelector('#cloud-login');
+  form.onsubmit = async (event) => {
+    event.preventDefault();
+    const controls = [...form.elements];
+    if (controls.some((el) => el.disabled)) return;
+    const data = new FormData(form);
+    controls.forEach((el) => { el.disabled = true; });
+    try {
+      if (recover) {
+        await cloud.sendRecovery(data.get('email').trim());
+        form.querySelector('#auth-message').textContent = 'Если адрес зарегистрирован и проект может отправить письмо, на него придёт ссылка.';
+      } else if (!login) {
+        await cloud.finishRecovery(data.get('password'));
+        authView = 'login';
+        renderAuth('Пароль обновлён. Войди с новым паролем.');
+      } else {
+        state = await cloud.signIn(data.get('email').trim(), data.get('password'), data.get('previousPassword') || '');
+        form.reset();
+        render(true);
+        syncGymBase();
+        cloud.requestSync();
+      }
+    } catch (error) {
+      if (error.code === 'vault' && !vaultNeedsPassword) {
+        const email = data.get('email');
+        vaultNeedsPassword = true;
+        renderAuth(error.message);
+        $('#account-email').value = email;
+      } else form.querySelector('#auth-message').textContent = error.code ? error.message : 'Операция не завершилась. Проверь подключение и повтори.';
+    } finally { controls.forEach((el) => { el.disabled = false; }); }
+  };
+}
+
+async function startCloud() {
+  const { openCloud } = await import('./cloud.js');
+  cloud = openCloud(cloudConfig, {
+    update: updateSyncStatus,
+    locked() {
+      closeSheet();
+      resetAIFromState();
+      state = L.emptyState();
+      $('.tabbar').hidden = true;
+      $('#tabs').replaceChildren();
+      $('#timer').hidden = true;
+      $('#app').innerHTML = '<header class="top"><h1>Форма</h1></header><main class="view"><p role="status">Сессия завершена</p></main>';
+    },
+    storageError: (message) => toast(message || 'Не удалось записать защищённый кеш. Сохрани резервную копию.'),
+    canRender: () => !sheetClose && !tourOpen() && !player.el && !aiState.busy &&
+      !['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName),
+    records(next) {
+      state = next;
+      if (cloudGym) { applyMachines(cloudGym); state.settings.gymBase = String(cloudGym.version || ''); }
+      resetAIFromState();
+      render();
+    },
+    expired() {
+      closeSheet();
+      $('#app').inert = true;
+      $('.tabbar').hidden = true;
+      document.querySelector('#timer').hidden = true;
+      cloud.stop({ signOut: false, forceLock: true }).then((saved) => {
+        if (saved) location.reload();
+        else {
+          state = L.emptyState();
+          resetAIFromState();
+          $('#app').inert = false;
+          renderAuth('Сессия истекла. Некоторые изменения могли не сохраниться.');
+        }
+      });
+    },
+  });
+  const query = new URL(location.href);
+  let message = '';
+  if (query.searchParams.has('recovery')) {
+    const code = query.searchParams.get('code');
+    query.search = '';
+    history.replaceState(null, '', query);
+    if (code && await cloud.beginRecovery(code)) authView = 'password';
+    else message = 'Не удалось открыть ссылку. Запроси новую в этом браузере.';
+  }
+  renderAuth(message);
+  addEventListener('online', () => cloud.requestSync());
+  addEventListener('offline', () => { if (cloud.user()) updateSyncStatus('offline'); });
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') cloud.requestSync();
+  });
+  document.addEventListener('focusout', () => setTimeout(() => cloud.refreshView(), 0));
+  addEventListener('hashchange', () => cloud.refreshView());
+}
+
 // ───────── Запуск ─────────
 async function start() {
-  let saved = null;
-  try { saved = await loadState(); } catch { /* без сохранённых данных */ }
-  if (saved && Array.isArray(saved.workouts)) {
-    state = { ...L.emptyState(), ...saved, settings: { ...L.emptyState().settings, ...(saved.settings || {}) } };
+  if (cloudConfig) await startCloud();
+  else {
+    const saved = await loadState();
+    if (saved && Array.isArray(saved.workouts)) {
+      state = { ...L.emptyState(), ...saved, settings: { ...L.emptyState().settings, ...(saved.settings || {}) } };
+    }
+    if (!Array.isArray(saved?.aiChats)) {
+      state.aiChats = L.cleanChats(AI.loadChats()); save();
+      if (await flush()) AI.clearLegacyChats();
+    }
+    for (const [name, group] of L.DEFAULT_EXERCISES) if (!state.exercises.some((e) => e.name === name)) state.exercises.push({ name, group, isCustom: false, note: '' });
+    render(true);
+    loadSnapshot().then((snap) => { if (snap?.at && Date.now() - new Date(snap.at) < 30 * 864e5) snapAt = snap.at; });
+    syncGymBase();
   }
-  // Однократный перенос старого отдельного localStorage; файл/ключ API не затрагиваем.
-  if (!Array.isArray(saved?.aiChats)) {
-    state.aiChats = L.cleanChats(AI.loadChats()); save();
-    if (await flush()) AI.clearLegacyChats();
-  }
-  // Новые упражнения из обновлений (например, для дома) добавляются в старый список.
-  for (const [name, group] of L.DEFAULT_EXERCISES) if (!state.exercises.some((e) => e.name === name)) state.exercises.push({ name, group, isCustom: false, note: '' });
-  render(true);
   window.__formaBooted = true;
-  loadSnapshot().then((snap) => { if (snap?.at && Date.now() - new Date(snap.at) < 30 * 864e5) snapAt = snap.at; });
   persist();
-  syncGymBase();
   if ('serviceWorker' in navigator && isSecureContext) {
     // Новая версия сайта ставится в фоне; как только она взяла управление, перезагружаемся один раз.
     let hadController = !!navigator.serviceWorker.controller;

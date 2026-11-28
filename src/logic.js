@@ -500,12 +500,13 @@ export function makeBackup(state) {
     exercises: [...state.exercises].sort((a, b) => a.name.localeCompare(b.name, 'ru')).map((e) => clean({ name: e.name, group: e.group, isCustom: !!e.isCustom, note: e.note || undefined })),
     workouts: [...state.workouts].sort((a, b) => (a.date < b.date ? -1 : 1)).map((w) => clean({
       id: validId(w.id) ? w.id : undefined, date: iso(w.date), title: w.title, note: w.note || '', durationMinutes: w.durationMinutes ?? undefined,
-      programID: w.programID ?? undefined, programDay: w.programDay ?? undefined, finishedAt: w.finishedAt && !Number.isNaN(+toDate(w.finishedAt)) ? iso(w.finishedAt) : undefined,
+      programID: w.programID ?? undefined, programDay: w.programDay ?? undefined,
+      startedAt: w.startedAt && !Number.isNaN(+toDate(w.startedAt)) ? iso(w.startedAt) : undefined, finishedAt: w.finishedAt && !Number.isNaN(+toDate(w.finishedAt)) ? iso(w.finishedAt) : undefined,
       planned: w.planned ? true : undefined,
       exercises: w.exercises.map((e, i) => ({ order: i, exerciseName: e.name, group: groupOfIn(state, e.name),
-        sets: e.sets.map((s, j) => clean({ order: j, weight: s.weight, reps: s.reps, level: s.level || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) })),
+        sets: e.sets.map((s, j) => clean({ order: j, weight: s.weight, reps: s.reps, level: s.level || undefined, count: s.count || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) })),
     })),
-    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal })),
+    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ ...(validId(f.id) ? { id: f.id } : {}), date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal })),
     // Свои тренировки из конструктора. iOS-приложение незнакомые поля пропускает.
     ...(state.templates?.length ? { templates: state.templates.map(cleanTemplate).filter(Boolean) } : {}),
     ...(state.machines?.length ? { machines: state.machines.map(cleanMachine).filter(Boolean) } : {}),
@@ -701,16 +702,18 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
       }
       return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => ({
         weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: Number.isInteger(s.reps) && s.reps >= 0 && s.reps <= 1000 ? s.reps : 0,
-        ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}), isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) };
+        ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}),
+        ...(Number.isInteger(s.count) && s.count > 0 && s.count <= 1000 ? { count: s.count } : {}), isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) };
     });
     state.workouts.push({ id: validId(w.id) && !state.workouts.some(x => x.id === w.id) ? w.id : uid(), date: d.toISOString(), title: String(w.title || 'Тренировка'), note: String(w.note || ''),
       durationMinutes: finite(w.durationMinutes, 0, 1440) ? w.durationMinutes : null, programID: w.programID ?? null,
-      programDay: Number.isInteger(w.programDay) ? w.programDay : null, finishedAt: w.finishedAt && !Number.isNaN(+new Date(w.finishedAt)) ? new Date(w.finishedAt).toISOString() : null, exercises, ...(w.planned === true ? { planned: true } : {}) });
+      programDay: Number.isInteger(w.programDay) ? w.programDay : null,
+      ...(typeof w.startedAt === 'string' && !Number.isNaN(Date.parse(w.startedAt)) ? { startedAt: new Date(w.startedAt).toISOString() } : {}), finishedAt: w.finishedAt && !Number.isNaN(+new Date(w.finishedAt)) ? new Date(w.finishedAt).toISOString() : null, exercises, ...(w.planned === true ? { planned: true } : {}) });
   }
   for (const x of f.food || []) {
     const d = new Date(x.date);
     if (Number.isNaN(+d) || !finite(x.protein, 0, 1000) || !finite(x.kcal, 0, 20000)) continue;
-    state.food.push({ id: uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal });
+    state.food.push({ id: validId(x.id) && !state.food.some((f) => f.id === x.id) ? x.id : uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal });
   }
   state.templates = Array.isArray(f.templates) ? f.templates.map(cleanTemplate).filter(Boolean) : [];
   state.machines = Array.isArray(f.machines) ? f.machines.map(cleanMachine).filter(Boolean).slice(0, 200) : [];

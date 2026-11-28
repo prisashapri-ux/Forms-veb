@@ -1,5 +1,3 @@
-// ИИ-советник через DeepSeek. Ключ хранится только в этом браузере (localStorage), в резервную копию не попадает.
-// Запрос уходит из браузера прямо в DeepSeek, без промежуточного сервера.
 import { num, GROUPS, machineSettingsText } from './logic.js';
 
 const KEY = 'forma.deepseek.key';
@@ -12,24 +10,10 @@ const ls = {
   get(k) { try { return localStorage.getItem(k) || ''; } catch { return ''; } },
   set(k, v) { try { if (v) localStorage.setItem(k, v); else localStorage.removeItem(k); } catch { /* приватный режим */ } },
 };
-export const getKey = () => ls.get(KEY);
-// Убираем всё, что прилипает при копировании: пробелы, переносы, невидимые символы, кавычки.
-export const cleanKey = (v) => String(v || '').replace(/[\s\u200B-\u200D\u2060\uFEFF"'«»`]/g, '');
-export const setKey = (v) => ls.set(KEY, cleanKey(v));
-
-/** Проверяет ключ запросом баланса: ok | bad (401) | money (нет баланса) | net (нет связи) | err. */
-export async function checkKey(key, fetchFn = fetch) {
-  let res;
-  try {
-    res = await fetchFn('https://api.deepseek.com/user/balance', { headers: { Authorization: `Bearer ${key}`, Accept: 'application/json' } });
-  } catch { return { state: 'net' }; }
-  if (res.status === 401 || res.status === 403) return { state: 'bad' };
-  if (!res.ok) return { state: 'err', status: res.status };
-  let j = null; try { j = await res.json(); } catch { /* пусто */ }
-  const b = j?.balance_infos?.[0];
-  if (j && j.is_available === false) return { state: 'money', balance: b ? `${b.total_balance} ${b.currency}` : '' };
-  return { state: 'ok', balance: b ? `${b.total_balance} ${b.currency}` : '' };
-}
+export const hasLegacyKey = () => !!ls.get(KEY);
+export const removeLegacyKey = () => ls.set(KEY, '');
+export const available = () => false; // No metered provider has been approved for staging.
+const unavailable = () => new Error('ИИ-тренер временно отключён. История разговоров доступна.');
 // Старые значения deepseek-reasoner/deepseek-chat из прошлых версий переводятся в режимы.
 export const getMode = () => { const v = ls.get(MODEL); return v === 'think' || v === 'deepseek-reasoner' ? 'think' : 'fast'; };
 export const setMode = (v) => ls.set(MODEL, v === 'think' ? 'think' : 'fast');
@@ -193,53 +177,13 @@ export function machineRefs(machines) {
   return out;
 }
 
-const ERR = {
-  401: 'DeepSeek не принял ключ. Создай новый на platform.deepseek.com → API keys и вставь его целиком.', 402: 'На счёте DeepSeek закончились деньги. Пополни баланс на platform.deepseek.com.',
-  429: 'Слишком много запросов. Подожди минуту и спроси снова.', 500: 'У DeepSeek сбой. Попробуй позже.', 503: 'DeepSeek перегружен. Попробуй позже.',
-};
-
-const LEGACY_MODEL = 'deepseek-chat';
-
-async function post(fetchFn, key, body) {
-  let res;
-  try {
-    res = await fetchFn('https://api.deepseek.com/chat/completions', {
-      method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify(body),
-    });
-  } catch {
-    throw new Error('Не получилось связаться с DeepSeek. Проверь интернет. Если интернет есть, браузер мог заблокировать запрос.');
-  }
-  let json = null;
-  try { json = await res.json(); } catch { /* пустое тело */ }
-  return { res, json };
+export async function ask(history, summary, invoke, exerciseNames = [], machines = [], planned = '') {
+  if (!invoke) throw unavailable();
+  const { text } = await invoke({ task: 'chat', mode: getMode(), messages: buildMessages(history, summary, exerciseNames, machines, planned) });
+  if (typeof text !== 'string' || !text.trim()) throw new Error('ИИ вернул пустой ответ.');
+  return text.trim();
 }
 
-/**
- * Вопрос к DeepSeek. Если аккаунту недоступна deepseek-flash, один раз повторяет на старой
- * deepseek-chat: она без фото, поэтому снимки заменяются пометкой.
- */
-export async function ask(history, summary, fetchFn = fetch, exerciseNames = [], machines = [], planned = '') {
-  const key = getKey();
-  if (!key) throw new Error('Добавь ключ DeepSeek в настройках.');
-  const think = isThinking();
-  let { res, json } = await post(fetchFn, key, {
-    model: API_MODEL, thinking: { type: think ? 'enabled' : 'disabled' },
-    max_tokens: think ? 8000 : 2000, messages: buildMessages(history, summary, exerciseNames, machines, planned),
-  });
-  const modelErr = !res.ok && [400, 404, 422].includes(res.status) && /model/i.test(String(json?.error?.message || ''));
-  if (modelErr) {
-    const hadPhoto = history.some((m) => m.image || m.thumb);
-    const plain = history.map(({ image, thumb, ...m }) => (image || thumb ? { ...m, text: `${m.text}\n(К сообщению приложено фото, но эта модель его не видит.)` } : m));
-    ({ res, json } = await post(fetchFn, key, { model: LEGACY_MODEL, max_tokens: 2000, messages: buildMessages(plain, summary, exerciseNames, [], planned) }));
-    if (res.ok && hadPhoto) json = { ...json, legacyNoPhoto: true };
-  }
-  if (!res.ok) throw new Error(`${ERR[res.status] || `Ошибка ${res.status}.`}${json?.error?.message ? ` (${String(json.error.message).slice(0, 160)})` : ''}`);
-  const text = String(json?.choices?.[0]?.message?.content || '').trim();
-  if (!text) throw new Error('Пустой ответ. Попробуй ещё раз.');
-  return json.legacyNoPhoto ? `${text}\n\n*DeepSeek не дал этому ключу модель с распознаванием фото, поэтому ответ без учёта снимка.*` : text;
-}
-
-// ───────── История разговоров (только в этом браузере) ─────────
 const CHATS = 'forma.ai.chats';
 export function loadChats() {
   try {
@@ -311,24 +255,12 @@ export function parseDisplay(text) {
   return r;
 }
 
-export async function readCardioDisplay(image, exercise, fetchFn = fetch) {
-  const key = getKey();
-  if (!key) throw new Error('Чтобы читать табло по фото, подключи DeepSeek во вкладке «ИИ».');
-  const { res, json } = await post(fetchFn, key, {
-    model: API_MODEL, thinking: { type: 'disabled' }, max_tokens: 300, response_format: { type: 'json_object' },
-    messages: [{ role: 'system', content: DISPLAY_PROMPT }, { role: 'user', content: [
-      { type: 'text', text: `Тренажёр: ${exercise}. Считай итог тренировки с табло, ответ в JSON.` },
-      { type: 'image_url', image_url: { url: image, detail: 'high' } },
-    ] }],
-  });
-  if (!res.ok) {
-    if ([400, 404, 422].includes(res.status) && /model/i.test(String(json?.error?.message || ''))) throw new Error('DeepSeek не дал этому ключу модель, которая видит фото.');
-    throw new Error(`${ERR[res.status] || `Ошибка ${res.status}.`}${json?.error?.message ? ` (${String(json.error.message).slice(0, 160)})` : ''}`);
-  }
-  return parseDisplay(json?.choices?.[0]?.message?.content || '');
+export async function readCardioDisplay(image, exercise, invoke) {
+  if (!invoke) throw unavailable();
+  const { text } = await invoke({ task: 'display', exercise, image, instructions: DISPLAY_PROMPT });
+  return parseDisplay(text);
 }
 
-// ───────── «Мой зал»: узнать тренажёр по фото ─────────
 const MACHINE_PROMPT = `Ты узнаёшь тренажёры в спортзале по фото. Тебе дают новое фото и, возможно, список уже сохранённых тренажёров пользователя с их фото.
 Ответь только JSON: {"ok":true,"match":номер сохранённого тренажёра или null,"name":"короткое название тренажёра по-русски","exercise":"основное упражнение на нём","group":"chest|back|legs|glutes|shoulders|biceps|triceps|core|cardio|other","tip":"одна фраза: как настроить под себя"}.
 match ставь, только если это явно тот же тренажёр (та же модель и вид), а не просто похожий тип. Если упражнение есть в списке приложения, бери название оттуда дословно.
@@ -348,21 +280,8 @@ export function parseMachine(text, count) {
   };
 }
 
-export async function identifyMachine(image, machines = [], exerciseNames = [], fetchFn = fetch) {
-  const key = getKey();
-  if (!key) throw new Error('Чтобы узнавать тренажёры по фото, подключи DeepSeek во вкладке «ИИ».');
-  const refs = machineRefs(machines);
-  const { res, json } = await post(fetchFn, key, {
-    model: API_MODEL, thinking: { type: 'disabled' }, max_tokens: 400, response_format: { type: 'json_object' },
-    messages: [
-      { role: 'system', content: exerciseNames.length ? `${MACHINE_PROMPT}\nУпражнения в приложении: ${exerciseNames.join(', ')}.` : MACHINE_PROMPT },
-      { role: 'user', content: [{ type: 'text', text: 'Новое фото. Что это за тренажёр? Ответ в JSON.' }, { type: 'image_url', image_url: { url: image, detail: 'high' } }, ...refs] },
-    ],
-  });
-  if (!res.ok) {
-    if ([400, 404, 422].includes(res.status) && /model/i.test(String(json?.error?.message || ''))) throw new Error('DeepSeek не дал этому ключу модель, которая видит фото.');
-    throw new Error(`${ERR[res.status] || `Ошибка ${res.status}.`}${json?.error?.message ? ` (${String(json.error.message).slice(0, 160)})` : ''}`);
-  }
-  return parseMachine(json?.choices?.[0]?.message?.content || '', machines.filter((x) => x.photo).slice(0, 20).length);
+export async function identifyMachine(image, machines = [], exerciseNames = [], invoke) {
+  if (!invoke) throw unavailable();
+  const { text } = await invoke({ task: 'machine', image, references: machineRefs(machines), exerciseNames, instructions: MACHINE_PROMPT });
+  return parseMachine(text, machines.filter((machine) => machine.photo).slice(0, 20).length);
 }
-

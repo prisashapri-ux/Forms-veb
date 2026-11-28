@@ -831,3 +831,6 @@ body.chat-mode.kb .ai-composer { padding-bottom: 8px; }
 @media (max-width: 370px) {
   .cal-card, .today-calendar .cal-card { margin-inline: -15px; padding-inline: 1px; }
 }
+
+.tabbar[hidden],
+#cloud-conflicts[hidden] { display: none; }

@@ -125,7 +125,7 @@ test('свои тренировки переживают резервную ко
   assert.ok(st.exercises.some((e) => e.name === 'Австралийские подтягивания'));
 });
 
-test('сводка для ИИ и запрос к DeepSeek', async () => {
+test('сводка и контракт защищённого транспорта для ИИ', async () => {
   const L = await import('../src/logic.js');
   const A = await import('../src/ai.js');
   const now = new Date('2026-11-08T12:00:00Z');
@@ -140,33 +140,23 @@ test('сводка для ИИ и запрос к DeepSeek', async () => {
   assert.match(msgs[1].content, /^Мои данные:\nСВОДКА\n\nВопрос: Что делать\?$/);
   assert.equal(msgs[3].content, 'А ещё?');
   globalThis.localStorage = { m: {}, getItem(k) { return this.m[k] ?? null; }, setItem(k, v) { this.m[k] = v; }, removeItem(k) { delete this.m[k]; } };
-  await assert.rejects(A.ask([{ role: 'user', text: 'x' }], ''), /ключ/);
-  A.setKey(' sk-test ');
+  await assert.rejects(A.ask([{ role: 'user', text: 'x' }], ''), /отключён/);
   let sent;
-  const ok = await A.ask([{ role: 'user', text: 'x' }], 'S', async (url, o) => { sent = { url, o }; return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: ' Ответ ' } }] }) }; });
-  assert.equal(ok, 'Ответ');
-  assert.equal(sent.o.headers.Authorization, 'Bearer sk-test');
-  assert.equal(JSON.parse(sent.o.body).model, 'deepseek-flash');
-  assert.deepEqual(JSON.parse(sent.o.body).thinking, { type: 'disabled' });
+  const invoke = async (request) => { sent = request; return { text: ' Ответ ' }; };
+  assert.equal(await A.ask([{ role: 'user', text: 'x' }], 'S', invoke), 'Ответ');
+  assert.equal(sent.task, 'chat');
+  assert.equal(sent.mode, 'fast');
+  assert.equal(sent.messages[1].role, 'user');
+  assert.equal(sent.key, undefined);
   localStorage.setItem('forma.deepseek.model', 'deepseek-reasoner');
-  assert.equal(A.getMode(), 'think');
-  await A.ask([{ role: 'user', text: 'x' }], 'S', async (url, o) => { sent = { url, o }; return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Да' } }] }) }; });
-  assert.deepEqual(JSON.parse(sent.o.body).thinking, { type: 'enabled' });
+  await A.ask([{ role: 'user', text: 'x' }], 'S', invoke);
+  assert.equal(sent.mode, 'think');
   A.setMode('fast');
-  // Если deepseek-flash недоступна, один повтор на deepseek-chat без фото.
-  const bodies = [];
-  const fb = await A.ask([{ role: 'user', text: 'Что это?', image: 'data:image/jpeg;base64,AAA' }], 'S', async (url, o) => {
-    bodies.push(JSON.parse(o.body));
-    return bodies.length === 1 ? { ok: false, status: 400, json: async () => ({ error: { message: 'Model Not Exist' } }) } : { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: 'Ответ' } }] }) };
-  });
-  assert.equal(bodies[1].model, 'deepseek-chat');
-  assert.equal(typeof bodies[1].messages[1].content, 'string');
-  assert.match(fb, /без учёта снимка/);
-  await assert.rejects(A.ask([{ role: 'user', text: 'x' }], 'S', async () => ({ ok: false, status: 402, json: async () => ({}) })), /закончились деньги/);
+  await assert.rejects(A.ask([{ role: 'user', text: 'x' }], 'S', async () => ({ text: '' })), /пустой ответ/);
   void L;
 });
 
-test('фото уходит в DeepSeek, в историю пишется только миниатюра', async () => {
+test('фото входит в запрос ИИ, в историю пишется только миниатюра', async () => {
   const A = await import('../src/ai.js');
   const msgs = A.buildMessages([{ role: 'user', text: 'Что это?', image: 'data:image/jpeg;base64,BIG', thumb: 'data:image/jpeg;base64,T' }, { role: 'assistant', text: 'Жим' }, { role: 'user', text: 'Ещё', thumb: 'data:image/jpeg;base64,T' }], 'S', ['Жим лёжа']);
   assert.match(msgs[0].content, /Упражнения в приложении: Жим лёжа\./);
@@ -217,11 +207,14 @@ test('табло кардио по фото: разбор и запрос', asyn
   assert.throws(() => A.parseDisplay('не json'), /непонятно/);
   globalThis.localStorage = { m: { 'forma.deepseek.key': 'sk-test' }, getItem(k) { return this.m[k] ?? null; }, setItem(k, v) { this.m[k] = v; }, removeItem(k) { delete this.m[k]; } };
   let body;
-  const r = await A.readCardioDisplay('data:image/jpeg;base64,X', 'Эллипс', async (u, o) => { body = JSON.parse(o.body); return { ok: true, status: 200, json: async () => ({ choices: [{ message: { content: '{"ok":true,"minutes":20,"km":3,"level":6}' } }] }) }; });
+  const r = await A.readCardioDisplay('data:image/jpeg;base64,X', 'Эллипс', async (request) => {
+    body = request; return { text: '{"ok":true,"minutes":20,"km":3,"level":6}' };
+  });
   assert.equal(r.level, 6);
-  assert.equal(body.model, 'deepseek-flash');
-  assert.deepEqual(body.response_format, { type: 'json_object' });
-  assert.equal(body.messages[1].content[1].image_url.url, 'data:image/jpeg;base64,X');
+  assert.equal(body.task, 'display');
+  assert.equal(body.exercise, 'Эллипс');
+  assert.equal(body.image, 'data:image/jpeg;base64,X');
+  assert.equal(body.key, undefined);
 });
 
 test('Мой зал: тренажёры в копии, узнавание по фото', async () => {
@@ -260,15 +253,13 @@ test('тоннаж не считает кардио из своих упражн
   assert.equal(L.workoutVolume(w, (n) => (n === 'Гребля в тренажёре' ? 'cardio' : 'chest')), 500);
 });
 
-test('ключ DeepSeek чистится и проверяется', async () => {
+test('прежний ключ DeepSeek можно удалить без использования', async () => {
   const AI = await import('../src/ai.js');
-  assert.equal(AI.cleanKey(' "sk-ab​c12 3"\n'), 'sk-abc123');
-  const mk = (status, body) => async () => ({ status, ok: status < 300, json: async () => body });
-  assert.equal((await AI.checkKey('sk-x', mk(401, {}))).state, 'bad');
-  assert.equal((await AI.checkKey('sk-x', mk(200, { is_available: false, balance_infos: [] }))).state, 'money');
-  const ok = await AI.checkKey('sk-x', mk(200, { is_available: true, balance_infos: [{ total_balance: '5.00', currency: 'USD' }] }));
-  assert.equal(ok.state, 'ok'); assert.equal(ok.balance, '5.00 USD');
-  assert.equal((await AI.checkKey('sk-x', async () => { throw new TypeError('x'); })).state, 'net');
+  localStorage.setItem('forma.deepseek.key', 'synthetic-key');
+  assert.equal(AI.hasLegacyKey(), true);
+  assert.equal(AI.available(), false);
+  AI.removeLegacyKey();
+  assert.equal(AI.hasLegacyKey(), false);
 });
 
 test('настройки тренажёра: уровни, подсказка и слияние базы', () => {

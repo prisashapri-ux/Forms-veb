@@ -7,6 +7,10 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
+    "esbuild": "0.28.2",
     "pdfjs-dist": "4.10.38"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "2.119.2"
   }
 }

@@ -33,6 +33,11 @@ function idb(mode, fn) {
   }));
 }
 
+// The account vault is ciphertext only and has no localStorage fallback.
+export const readAccountVault = (id) => idb('readonly', (s) => s.get(id));
+export const writeAccountVault = (id, value) => idb('readwrite', (s) => s.put(value, id));
+export const deleteAccountVault = (id) => idb('readwrite', (s) => s.delete(id));
+
 export async function loadState() {
   // Эта копия существует только после неудачной записи в IndexedDB.
   // Она новее прежнего состояния в базе; успешная запись удаляет её.
