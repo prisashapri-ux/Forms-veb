@@ -1,5 +1,7 @@
 // «Форма» в браузере: интерфейс. Данные живут в IndexedDB этого устройства.
 import * as L from './logic.js';
+import { animationVideoMarkup, mediaGalleryMarkup } from './media.js';
+import { MACHINE_VIDEO } from './machine-media.js';
 import { CATALOG } from './catalog.js';
 import { lineChart, barChart, dualChart, normScale, sparkline, rings } from './charts.js';
 import { loadState, saveState, flush, clearState, persist, replaceStateWithSnapshot, loadSnapshot } from './store.js';
@@ -93,8 +95,9 @@ function thumb(name, { animate = false, size = '' } = {}) {
   const g = groupOf(name);
   // Упражнение на тренажёре из зала: вместо схемы-человечка настоящее фото тренажёра.
   // В тренировке (animate) — 3D-анимация упражнения, если она есть.
-  const vid = animate && exVideoSrc(name);
-  if (vid) return `<span class="thumb photo vid ${size}"><video src="${vid}" autoplay loop muted playsinline preload="auto" aria-hidden="true"></video></span>`;
+  const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
+  const vid = animate && !reducedMotion && exVideoSrc(name);
+  if (vid) return `<span class="thumb photo vid ${size}">${animationVideoMarkup(vid, name, { decorative: true })}</span>`;
   const pic = machineFor(name)?.photo;
   if (pic) return `<span class="thumb photo ${size}"><img src="${pic}" alt="" loading="lazy"></span>`;
   return `<span class="thumb ${size}" style="--g:${GROUP_COLOR[g] || 'var(--accent)'}">${figureSVG(name, g, { animate, frame: animate ? null : 1 })}</span>`;
@@ -1020,7 +1023,7 @@ function machineSheet(m, { isNew = false, found = false, tip = '' } = {}) {
   openSheet({
     title: isNew ? 'Новый тренажёр' : m.name, left: 'Закрыть', right: 'Сохранить',
     body: `${found ? `<div class="gym-found">${icon.check} Это твой тренажёр</div>` : ''}
-      ${MACHINE_VIDEO[m.id] ? videoTag(MACHINE_VIDEO[m.id], m.name) : m.photo ? `<img class="gym-photo" src="${m.photo}" alt="Фото тренажёра">` : ''}
+      ${mediaGalleryMarkup({ name: m.name, photo: m.photo, animation: MACHINE_VIDEO[m.id], reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false })}
       ${m.about || m.brand || m.ddx ? `<p class="small" style="margin:0">${m.brand ? `<b>${esc(m.brand)}</b>${m.ddx ? ` · №${esc(m.ddx)} в DDX` : ''}<br>` : m.ddx ? `<b>№${esc(m.ddx)} в DDX</b><br>` : ''}${esc(m.about || '')}</p>` : ''}
       <div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(tip || L.setupHint(m).tip)}</span></div>
       ${L.isBarMachine(m) ? `<div class="section-caption" style="margin:4px 0 -4px">Гриф</div>
@@ -1317,25 +1320,39 @@ const EX_VIDEO = {
   'Выпады с гантелями с акцентом на ягодицы': 'anim-db-lunge.mp4',
   'Выпады с гантелями': 'anim-db-lunge.mp4',
 };
-/** Анимация конкретной модели тренажёра из базы зала: одна модель, одно видео. */
-const MACHINE_VIDEO = {
-  'ddx-zhim-grudi': 'anim-chest-press.mp4', 'ddx-begovaya': 'anim-treadmill.mp4',
-  ...Object.fromEntries(['babochka', 'zhim-grudi-blok', 'zhim-plech', 'vertikal-rych', 'gorizont-blok', 'zhim-nogami', 'razgibanie-goleni-blok', 'sgibanie-sidya',
-    'zhim-grudi-ugol', 'zhim-grudi-shirokiy', 'zhim-plech-blok', 'brusya-rych', 'tyaga-gorizont', 'gorizont-rych', 'nizhnyaya-tyaga', 'verh-spiny', 'x-tyaga', 'x-tyaga-blok', 'gibrid-tyaga',
-    'privedenie-plecha', 'reverse-fly', 'otvedenie-plecha-blok', 'triceps-blok', 'biceps-blok', 'skamya-skotta', 'pullover',
-    'sgibanie-lezha', 'razgibanie-goleni-rych', 'gakk', 'mayatnik', 'noski-rych', 'privedenie-beder', 'otvedenie-beder', 'otvedenie-beder-rych', 'otvedenie-beder-blok', 'silovaya-stoyka', 'multi-hip', 'razgibanie-bedra', 'yagodichny-most',
-    'razgibanie-spiny', 'skruchivanie', 'skruchivanie-rych', 'ekstenziya', 'ghd', 'stoyka-nog', 'ab-coaster', 'krossover', 'gravitron', 'gantely', 'multistanciya'].map((k) => [`ddx-${k}`, `anim-ddx-${k}.mp4`])),
-  ...Object.fromEntries(['mx-tyaga-ruk', 'mx-vertikal-blok', 'mx-vertikal-tros', 'mx-biceps-upor', 'reverse-hyper', 'sgib-razgib-goleni'].map((k) => [k, `anim-${k}.mp4`])),
+const motionReduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
+const loadAnimation = (video) => {
+  if (!video.src) { video.src = video.dataset.animSrc; video.load(); }
+  if (!video.dataset.manual) video.play()?.catch?.(() => {});
 };
-// Браузер иногда не запускает autoplay у видео, вставленного через innerHTML: запускаем сами.
-new MutationObserver(() => { for (const v of document.querySelectorAll('video[autoplay]')) if (v.paused && !v.dataset.kick) { v.dataset.kick = 1; v.muted = true; v.play()?.catch?.(() => {}); } }).observe(document.body, { childList: true, subtree: true });
-const videoTag = (src, label) => {
-  const motion = matchMedia('(prefers-reduced-motion: reduce)').matches;
-  return `<video class="ex-video" src="${src}" ${motion ? 'controls preload="metadata"' : 'autoplay preload="auto"'} loop muted playsinline aria-label="Анимация: ${esc(label)}"></video>`;
+const animationObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
+  for (const entry of entries) {
+    if (entry.isIntersecting) loadAnimation(entry.target);
+    else entry.target.pause();
+  }
+}, { rootMargin: '0px', threshold: 0.15 }) : null;
+const observeAnimationVideos = (root) => {
+  const videos = [];
+  if (root.matches?.('video[data-anim-src]')) videos.push(root);
+  videos.push(...(root.querySelectorAll?.('video[data-anim-src]') || []));
+  for (const video of videos) animationObserver ? animationObserver.observe(video) : loadAnimation(video);
 };
+const releaseAnimationVideos = (root) => {
+  const videos = [];
+  if (root.matches?.('video[data-anim-src]')) videos.push(root);
+  videos.push(...(root.querySelectorAll?.('video[data-anim-src]') || []));
+  for (const video of videos) { video.pause(); animationObserver?.unobserve(video); }
+};
+const animationMutations = new MutationObserver((records) => {
+  for (const record of records) {
+    for (const node of record.addedNodes) if (node.nodeType === 1) observeAnimationVideos(node);
+    for (const node of record.removedNodes) if (node.nodeType === 1) releaseAnimationVideos(node);
+  }
+});
+animationMutations.observe(document.body, { childList: true, subtree: true });
+observeAnimationVideos(document);
 /** Видео упражнения: своё по названию, иначе анимация тренажёра, к которому оно привязано. */
 const exVideoSrc = (name) => EX_VIDEO[name] || MACHINE_VIDEO[machineFor(name)?.id] || '';
-const exVideo = (name) => (exVideoSrc(name) ? videoTag(exVideoSrc(name), name) : '');
 
 function exerciseInfo(name) {
   const ex = state.exercises.find((x) => x.name === name);
@@ -1343,7 +1360,7 @@ function exerciseInfo(name) {
   const hist = workoutsSorted().filter((w) => w.exercises.some((e) => e.name === name)).slice(0, 5);
   openSheet({
     title: name, left: 'Закрыть',
-    body: `${exVideo(name)}${(() => { const mm = machineFor(name); const vid = exVideoSrc(name); return mm?.photo ? `${vid ? '' : `<img class="gym-photo" src="${mm.photo}" alt="${esc(mm.name)}">`}<div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(L.setupHint(mm).tip)}${L.machineSettingsText(mm) ? ` <b>Твои уровни: ${esc(L.machineSettingsText(mm))}.</b>` : ''}</span></div>` : vid ? '' : `<div class="hero-figure" style="--g:${GROUP_COLOR[groupOf(name)]}">${figureSVG(name, groupOf(name))}</div>`; })()}
+    body: `${(() => { const mm = machineFor(name); const vid = exVideoSrc(name); return mm?.photo || vid ? `${mediaGalleryMarkup({ name: mm?.name || name, photo: mm?.photo, animation: vid, reducedMotion: motionReduced() })}${mm ? `<div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(L.setupHint(mm).tip)}${L.machineSettingsText(mm) ? ` <b>Твои уровни: ${esc(L.machineSettingsText(mm))}.</b>` : ''}</span></div>` : ''}` : `<div class="hero-figure" style="--g:${GROUP_COLOR[groupOf(name)]}">${figureSVG(name, groupOf(name))}</div>`; })()}
       <div class="card stack"><div class="cat" style="color:${GROUP_COLOR[groupOf(name)]}">${L.GROUPS[groupOf(name)]}</div>${info ? `<div class="muted small" style="margin-top:-6px">${esc(info.muscles)}</div>` : ''}
       ${info?.tips.length ? `<ul class="tips-list">${info.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : (machineFor(name)?.about ? `<span class="small">${esc(machineFor(name).about)}</span>` : '<span class="muted small">Подсказок по технике для этого упражнения нет.</span>')}</div>
       <div class="card"><div class="field"><label for="ex-note">Моя заметка: где тренажёр, настройки сиденья</label><textarea id="ex-note">${esc(ex?.note || '')}</textarea></div></div>
