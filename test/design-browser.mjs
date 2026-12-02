@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const { chromium } = await import(process.env.FORMA_PLAYWRIGHT_MODULE || 'playwright');
@@ -151,7 +151,7 @@ try {
   const accessIssues = [];
   let cases = 0;
   let audits = 0;
-  if (axePath) await page.addScriptTag({ path: axePath });
+  if (axePath) await page.evaluate(await readFile(axePath, 'utf8'));
   for (const theme of ['light', 'dark']) {
     await page.emulateMedia({ colorScheme: theme });
     for (const width of [320, 390, 768, 1024, 1440]) {
@@ -161,8 +161,13 @@ try {
         for (const route of routes) {
           await go(route);
           const result = await page.evaluate(() => {
-            const bar = document.querySelector('.tabbar').getBoundingClientRect();
-            return { overflow: document.documentElement.scrollWidth - innerWidth, bottom: Math.abs(bar.bottom - innerHeight) };
+            const bar = document.querySelector('.tabbar');
+            const baseline = bar.getBoundingClientRect().bottom;
+            window.scrollTo(0, document.documentElement.scrollHeight);
+            const scrolled = bar.getBoundingClientRect().bottom;
+            window.scrollTo(0, 0);
+            return { overflow: document.documentElement.scrollWidth - innerWidth,
+              bottom: Math.max(Math.abs(baseline - innerHeight), Math.abs(scrolled - baseline)) };
           });
           if (result.overflow > 1 || result.bottom > 1) failures.push({ theme, width, height, route, ...result });
           if (screenshots && width === 1024 && layout === 'landscape' && ['today', 'diary-program', 'body', 'food'].includes(route)) {

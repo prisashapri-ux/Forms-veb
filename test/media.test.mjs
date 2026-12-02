@@ -8,6 +8,7 @@ test('machine gallery shows the photo before a lazy 3D animation', () => {
   assert.match(html, /src="data:image\/jpeg;base64,abc"/);
   assert.match(html, /data-anim-src="anim-press\.mp4"/);
   assert.match(html, /preload="none"/);
+  assert.match(html, /<button[^>]+data-media-slide="1"[^>]*>3D-анимация<\/button>/);
   assert.doesNotMatch(html, /<video[^>]*\ssrc=/);
   assert.match(html, /Жим &lt;ногами&gt;/);
 });

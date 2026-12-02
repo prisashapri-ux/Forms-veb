@@ -8,7 +8,8 @@ export function mediaGalleryMarkup({ name, photo = '', animation = '', reducedMo
   if (animation) slides.push(`<figure class="media-slide"><video class="ex-video" data-anim-src="${attr(animation)}" ${reducedMotion ? 'data-manual="true" controls' : ''} loop muted playsinline preload="none" aria-label="3D-анимация: ${attr(label)}"></video><figcaption>3D-анимация упражнения</figcaption></figure>`);
   if (!slides.length) return '';
   if (slides.length === 1) return `<div class="media-gallery single" role="group" aria-label="Материалы: ${attr(label)}"><div class="media-track">${slides[0]}</div></div>`;
-  return `<div class="media-gallery" role="group" tabindex="0" aria-label="Материалы: ${attr(label)}" aria-description="Прокручивайте по горизонтали, чтобы переключать материалы"><div class="media-track">${slides.join('')}</div></div><p class="media-hint">Смахни, чтобы посмотреть 3D-анимацию</p>`;
+  return `<div class="media-carousel"><div class="media-gallery" role="group" tabindex="0" aria-label="Материалы: ${attr(label)}" aria-description="Прокручивайте по горизонтали или выберите материал кнопкой"><div class="media-track">${slides.join('')}</div></div>
+    <div class="media-options" role="group" aria-label="Выбор материала"><button type="button" data-media-slide="0" aria-pressed="true">Фото</button><button type="button" data-media-slide="1" aria-pressed="false">3D-анимация</button></div></div>`;
 }
 
 export function animationVideoMarkup(src, label, { reducedMotion = false, decorative = false } = {}) {

@@ -13,14 +13,16 @@ export function openCloud(config, status) {
   const getProjection = (state) => project(state, { catalogMachineIds });
   const volatile = new Map();
   const pkce = `forma-pkce:${config.url}`;
+  const storageKey = `forma-${crypto.randomUUID()}`;
   // Only the PKCE verifier survives a redirect. Auth tokens stay in memory.
+  const pkceKey = (key) => key === storageKey + '-code-verifier' ? pkce : pkce + key.slice(storageKey.length);
   const storage = {
-    getItem: (key) => key.endsWith('-code-verifier') ? sessionStorage.getItem(pkce) : volatile.get(key) ?? null,
-    setItem: (key, value) => key.endsWith('-code-verifier') ? sessionStorage.setItem(pkce, value) : volatile.set(key, value),
-    removeItem: (key) => key.endsWith('-code-verifier') ? sessionStorage.removeItem(pkce) : volatile.delete(key),
+    getItem: (key) => key.endsWith('-code-verifier') ? sessionStorage.getItem(pkceKey(key)) : volatile.get(key) ?? null,
+    setItem: (key, value) => key.endsWith('-code-verifier') ? sessionStorage.setItem(pkceKey(key), value) : volatile.set(key, value),
+    removeItem: (key) => key.endsWith('-code-verifier') ? sessionStorage.removeItem(pkceKey(key)) : volatile.delete(key),
   };
   const client = createClient(config.url, config.key, {
-    auth: { storage, storageKey: `forma-${crypto.randomUUID()}`, flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
+    auth: { storage, storageKey, flowType: 'pkce', persistSession: true, autoRefreshToken: true, detectSessionInUrl: false },
     global: {
       fetch: async (url, options) => {
         const controller = new AbortController();
@@ -36,10 +38,16 @@ export function openCloud(config, status) {
   });
   let current = null;
   let stopping = false;
-  let recovery = false;
+  let passwordSetup = null;
 
   function accountKey(user) { return `forma-v1:${config.url}:${user.id}`; }
   function notify(account, state) { if (account === current) status.update(state); }
+
+  async function requireMembership(user) {
+    const membership = await client.from('forma_members').select('user_id').eq('user_id', user.id).maybeSingle();
+    if (membership.error) throw new CloudError('network', 'Не удалось проверить доступ к Forma.');
+    if (!membership.data) throw new CloudError('member', 'Этот аккаунт пока не допущен в Forma.');
+  }
 
   async function signIn(email, password, previousPassword = '') {
     if (current || stopping) throw new CloudError('auth', 'Сначала закрой текущую сессию.');
@@ -48,9 +56,7 @@ export function openCloud(config, status) {
     const id = accountKey(data.user);
     let unlock;
     try {
-      const membership = await client.from('forma_members').select('user_id').eq('user_id', data.user.id).maybeSingle();
-      if (membership.error) throw new CloudError('network', 'Не удалось проверить доступ к Forma.');
-      if (!membership.data) throw new CloudError('member', 'Этот аккаунт пока не допущен в Forma.');
+      await requireMembership(data.user);
       if (!navigator.locks || !crypto.subtle || !globalThis.indexedDB) throw new CloudError('browser', 'Для защищённого кеша нужен актуальный браузер с IndexedDB.');
       unlock = await new Promise((resolve, reject) => {
         navigator.locks.request(id, { ifAvailable: true }, (lock) => {
@@ -237,18 +243,46 @@ export function openCloud(config, status) {
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: redirectTo.href });
     if (error) throw new CloudError('recovery', 'Не удалось запросить письмо. Повтори позже или обратись к администратору.');
   }
-  async function beginRecovery(code) {
-    const { data, error } = await client.auth.exchangeCodeForSession(code);
-    recovery = !error && data.redirectType === 'recovery';
-    if (!recovery) await client.auth.signOut({ scope: 'local' });
-    return recovery;
+  async function acceptPasswordSession(user, kind) {
+    try {
+      if (!user) throw new CloudError('link', kind === 'invite'
+        ? 'Приглашение недействительно или устарело. Обратись к администратору.'
+        : 'Не удалось открыть ссылку. Запроси новую и открой её в той же вкладке.');
+      await requireMembership(user);
+      passwordSetup = kind;
+    } catch (error) {
+      await cancelPasswordSetup();
+      if (kind === 'invite' && error.code === 'network') {
+        throw new CloudError('network', 'Не удалось проверить доступ к Forma. Для повторной попытки попроси новое приглашение.');
+      }
+      throw error;
+    }
   }
-  async function finishRecovery(password) {
-    if (!recovery) throw new CloudError('recovery', 'Ссылка для восстановления недействительна.');
+  async function beginRecovery(code, flowId) {
+    const { data, error } = await client.auth.exchangeCodeForSession(code, { flowId });
+    await acceptPasswordSession(!error && data.redirectType === 'recovery' ? data.user : null, 'recovery');
+  }
+  async function beginInvite(tokenHash) {
+    const { data, error } = await client.auth.verifyOtp({ token_hash: tokenHash, type: 'invite' });
+    await acceptPasswordSession(!error && data.session ? data.user : null, 'invite');
+  }
+  async function cancelPasswordSetup(scope = 'local') {
+    passwordSetup = null;
+    try {
+      const { error } = await client.auth.signOut({ scope });
+      if (error && scope === 'global') await client.auth.signOut({ scope: 'local' });
+      return !error;
+    } catch {
+      return false;
+    } finally {
+      volatile.clear();
+    }
+  }
+  async function finishPasswordSetup(password) {
+    if (!passwordSetup) throw new CloudError('link', 'Ссылка для установки пароля недействительна.');
     const { error } = await client.auth.updateUser({ password });
-    if (error) throw new CloudError('recovery', 'Не удалось сменить пароль. Проверь требования к паролю или запроси новую ссылку.');
-    recovery = false;
-    await client.auth.signOut({ scope: 'global' });
+    if (error) throw new CloudError('password', 'Не удалось сохранить пароль. Проверь требования к паролю или запроси новую ссылку.');
+    return cancelPasswordSetup(passwordSetup === 'recovery' ? 'global' : 'local');
   }
   async function deleteAccount(password) {
     const account = current;
@@ -268,7 +302,8 @@ export function openCloud(config, status) {
       if (error) throw new CloudError('ai', 'ИИ-тренер временно отключён.');
       return data;
     },
-    signIn, sendRecovery, beginRecovery, finishRecovery, deleteAccount, stop, save, requestSync, refreshView,
+    signIn, sendRecovery, beginRecovery, beginInvite, finishPasswordSetup, cancelPasswordSetup,
+    deleteAccount, stop, save, requestSync, refreshView,
     user: () => current?.user,
     flush: () => current?.invalid ? Promise.resolve(false) : current?.writes || Promise.resolve(true),
     conflicts: () => current ? [...current.journal.pending].filter(([, entry]) => entry.conflict).map(([id, local]) =>

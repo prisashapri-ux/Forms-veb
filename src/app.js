@@ -316,7 +316,7 @@ function weeklyActivity() {
     const done = completed.has(key);
     if (done) count++;
     return `<button class="premium-day ${done ? 'done' : ''}" data-act="cal-day" data-day="${key}"
-      aria-label="${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : ''}</span></button>`;
+      aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : ''}</span></button>`;
   }).join('');
   return `<section class="premium-week"><div class="premium-row"><h3>Активность недели</h3><p>${count} из 7 дней</p></div>
     <div class="premium-days">${days}</div></section>`;
@@ -1224,7 +1224,7 @@ function viewWorkout(id) {
     const rows = e.sets.map((s, si) => {
       const label = s.isWarmup ? 'Р' : String(++n);
       return `<div class="set-row ${s.isDone ? 'done' : ''}">
-        <button class="set-no ${s.isWarmup ? 'warm' : ''}" data-act="toggle-warm" data-e="${ei}" data-s="${si}" aria-label="${s.isWarmup ? 'Разминочный подход, сделать рабочим' : 'Рабочий подход, сделать разминочным'}">${label}</button>
+        <button class="set-no ${s.isWarmup ? 'warm' : ''}" data-act="toggle-warm" data-e="${ei}" data-s="${si}" aria-label="${label}: ${s.isWarmup ? 'разминочный подход, сделать рабочим' : 'рабочий подход, сделать разминочным'}">${label}</button>
         <input inputmode="decimal" enterkeyhint="next" aria-label="${isCardio ? 'Минуты' : 'Вес, кг'}" data-in="weight" data-e="${ei}" data-s="${si}" value="${s.weight ? num(s.weight, 2).replace(/\s/g, '') : ''}" placeholder="0">
         <input inputmode="numeric" enterkeyhint="${isCardio ? 'next' : 'done'}" aria-label="${isCardio ? 'Километры' : timed ? 'Секунды' : 'Повторы'}" data-in="reps" data-e="${ei}" data-s="${si}" value="${s.reps || ''}" placeholder="0">
         ${isCardio ? `<input inputmode="decimal" enterkeyhint="done" aria-label="Уровень сопротивления" data-in="level" data-e="${ei}" data-s="${si}" value="${s.level ? num(s.level, 1).replace(/\s/g, '') : ''}" placeholder="0">` : ''}
@@ -1351,6 +1351,21 @@ const EX_VIDEO = {
   'Выпады с гантелями': 'anim-db-lunge.mp4',
 };
 const motionReduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
+document.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-media-slide]');
+  if (!button) return;
+  const gallery = button.closest('.media-carousel').querySelector('.media-gallery');
+  gallery.scrollTo({ left: Number(button.dataset.mediaSlide) * gallery.clientWidth,
+    behavior: motionReduced() ? 'instant' : 'smooth' });
+});
+document.addEventListener('scroll', (event) => {
+  const gallery = event.target;
+  if (!gallery.matches?.('.media-carousel .media-gallery')) return;
+  const active = Math.round(gallery.scrollLeft / gallery.clientWidth);
+  for (const button of gallery.parentElement.querySelectorAll('[data-media-slide]')) {
+    button.setAttribute('aria-pressed', Number(button.dataset.mediaSlide) === active);
+  }
+}, true);
 const loadAnimation = (video) => {
   if (!video.src) { video.src = video.dataset.animSrc; video.load(); }
   if (!video.dataset.manual) video.play()?.catch?.(() => {});
@@ -3120,7 +3135,8 @@ function renderAuth(message = '') {
   delete document.body.dataset.tab;
   const login = authView === 'login';
   const recover = authView === 'recover';
-  const title = login ? 'Вход в Forma' : recover ? 'Восстановление доступа' : 'Новый пароль';
+  const invite = authView === 'invite';
+  const title = login ? 'Вход в Forma' : recover ? 'Восстановление доступа' : invite ? 'Активация приглашения' : 'Новый пароль';
   app.innerHTML = `<header class="top"><h1>Форма</h1></header><main class="view"><form class="card stack" id="cloud-login">
     <h2>${title}</h2>
     ${login ? '<p class="small muted">Для входа нужен интернет и аккаунт, допущенный к закрытому тестированию.</p>' : ''}
@@ -3128,11 +3144,21 @@ function renderAuth(message = '') {
     ${recover ? '' : `<div class="field"><label for="account-password">${login ? 'Пароль' : 'Новый пароль'}</label><input id="account-password" name="password" type="password" autocomplete="${login ? 'current-password' : 'new-password'}" maxlength="1024" required></div>`}
     ${login && vaultNeedsPassword ? '<div class="field"><label for="vault-password">Прежний пароль для локальных записей</label><input id="vault-password" name="previousPassword" type="password" autocomplete="off" maxlength="1024" required></div>' : ''}
     <p class="small" role="status" id="auth-message" style="margin:0">${esc(message)}</p>
-    <button class="btn block" type="submit">${login ? 'Войти' : recover ? 'Запросить письмо' : 'Сменить пароль'}</button>
+    <button class="btn block" type="submit">${login ? 'Войти' : recover ? 'Запросить письмо' : invite ? 'Задать пароль' : 'Сменить пароль'}</button>
     <button class="btn ghost" type="button" id="auth-switch">${login ? 'Не помню пароль' : 'Ко входу'}</button>
   </form></main>`;
-  app.querySelector('#auth-switch').onclick = () => { authView = login ? 'recover' : 'login'; vaultNeedsPassword = false; renderAuth(); };
   const form = app.querySelector('#cloud-login');
+  form.querySelector('#auth-switch').onclick = async () => {
+    const email = form.elements.email?.value;
+    if (!login && !recover) {
+      for (const element of form.elements) element.disabled = true;
+      await cloud.cancelPasswordSetup();
+    }
+    authView = login ? 'recover' : 'login';
+    vaultNeedsPassword = false;
+    renderAuth();
+    if (email) $('#account-email').value = email;
+  };
   form.onsubmit = async (event) => {
     event.preventDefault();
     const controls = [...form.elements];
@@ -3142,11 +3168,12 @@ function renderAuth(message = '') {
     try {
       if (recover) {
         await cloud.sendRecovery(data.get('email').trim());
-        form.querySelector('#auth-message').textContent = 'Если адрес зарегистрирован и проект может отправить письмо, на него придёт ссылка.';
+        form.querySelector('#auth-message').textContent = 'Если почта настроена для этого адреса, придёт письмо. Скопируй ссылку из письма в эту вкладку, чтобы задать новый пароль.';
       } else if (!login) {
-        await cloud.finishRecovery(data.get('password'));
+        const revoked = await cloud.finishPasswordSetup(data.get('password'));
         authView = 'login';
-        renderAuth('Пароль обновлён. Войди с новым паролем.');
+        renderAuth(invite ? 'Пароль задан. Войди в Forma.' : revoked ? 'Пароль обновлён. Войди с новым паролем.'
+          : 'Пароль обновлён. Завершить сеансы на других устройствах не удалось.');
       } else {
         state = await cloud.signIn(data.get('email').trim(), data.get('password'), data.get('previousPassword') || '');
         form.reset();
@@ -3204,13 +3231,25 @@ async function startCloud() {
     },
   });
   const query = new URL(location.href);
+  const invite = new URLSearchParams(query.hash.slice(1));
   let message = '';
-  if (query.searchParams.has('recovery')) {
-    const code = query.searchParams.get('code');
-    query.search = '';
-    history.replaceState(null, '', query);
-    if (code && await cloud.beginRecovery(code)) authView = 'password';
-    else message = 'Не удалось открыть ссылку. Запроси новую в этом браузере.';
+  try {
+    if (query.searchParams.has('recovery')) {
+      const code = query.searchParams.get('code');
+      const flowId = query.searchParams.get('sb_flow_id') || undefined;
+      query.search = '';
+      history.replaceState(null, '', query);
+      if (code) { await cloud.beginRecovery(code, flowId); authView = 'password'; }
+      else message = 'Не удалось открыть ссылку. Запроси новую и открой её в той же вкладке.';
+    } else if (invite.get('type') === 'invite') {
+      const tokenHash = invite.get('token_hash');
+      query.hash = '';
+      history.replaceState(null, '', query);
+      if (tokenHash) { await cloud.beginInvite(tokenHash); authView = 'invite'; }
+      else message = 'Приглашение недействительно. Обратись к администратору.';
+    }
+  } catch (error) {
+    message = error.code ? error.message : 'Не удалось открыть ссылку. Проверь подключение и повтори.';
   }
   renderAuth(message);
   addEventListener('online', () => cloud.requestSync());
@@ -3219,7 +3258,11 @@ async function startCloud() {
     if (document.visibilityState === 'visible') cloud.requestSync();
   });
   document.addEventListener('focusout', () => setTimeout(() => cloud.refreshView(), 0));
-  addEventListener('hashchange', () => cloud.refreshView());
+  addEventListener('hashchange', () => {
+    const invite = new URLSearchParams(location.hash.slice(1));
+    if (!cloud.user() && invite.get('type') === 'invite') location.reload();
+    else cloud.refreshView();
+  });
 }
 
 // ───────── Запуск ─────────
