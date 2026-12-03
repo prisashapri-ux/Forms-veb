@@ -1,4 +1,4 @@
-import { emptyState, cleanChats, cleanMachine, cleanTemplate, foodDetails, readBackup, validTheme, GOALS } from './logic.js';
+import { emptyState, cleanChats, cleanFavorites, cleanMachine, cleanTemplate, foodDetails, readBackup, validTheme, GOALS } from './logic.js';
 
 const groups = [
   ['workouts', 'workout', 'id'], ['measurements', 'measurement', 'day'], ['food', 'food', 'id'],
@@ -21,6 +21,7 @@ export const recordLimit = 115000;
 export const backupLimit = 20 * 1024 * 1024;
 
 function cleanSetting(id, value) {
+  if (id === 'favorites') return cleanFavorites(value);
   if (id === 'activeProgram') return typeof value === 'string' && value.length <= 150 ? value : null;
   if (id === 'nutritionGoal') return Object.hasOwn(GOALS, value) ? value : null;
   if (id === 'restSeconds') return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : 120;

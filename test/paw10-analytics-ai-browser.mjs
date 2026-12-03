@@ -57,7 +57,7 @@ try {
 
     await page.reload();
     await page.locator('#view').waitFor();
-    if (focus !== 'ai') {
+    if (!['ai', 'favorites'].includes(focus)) {
       await go('analytics');
       const cardioCard = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Кардио за период' }) });
       assert.equal(await cardioCard.count(), 1, 'Кардио показано отдельно от тоннажа и подходов');
@@ -76,7 +76,7 @@ try {
       await page.locator('header').getByRole('link').first().click();
       assert.equal(await page.getByRole('searchbox', { name: 'Найти в истории упражнений' }).inputValue(), 'гребля');
     }
-    if (focus !== 'analytics') {
+    if (!['analytics', 'favorites'].includes(focus)) {
       await go('ai');
       assert.equal(await page.getByRole('heading', { name: 'План из дневника' }).count(), 1);
       await page.getByRole('button', { name: 'История', exact: true }).click();
@@ -100,6 +100,37 @@ try {
         return [dayKey(new Date(w.date)), w.title, w.planned, s.workouts.filter((entry) => entry.id === w.id).length];
       });
       assert.deepEqual(value, [next, 'Перенос · синтетика', true, 1]);
+    }
+    if (!focus || focus === 'favorites') {
+      await go('programs');
+      const card = page.locator('section.card').filter({ hasText: 'Старт на тренажёрах' });
+      const saved = card.getByRole('button', { name: 'Избранное: Старт на тренажёрах' });
+      assert.equal(await saved.count(), 1, 'Программу можно сохранить в избранное');
+      await saved.click();
+      await page.getByText('Добавлено в избранное', { exact: true }).waitFor();
+      assert.equal(await saved.getAttribute('aria-pressed'), 'true');
+      await page.reload();
+      await page.locator('#view').waitFor();
+      assert.equal(await saved.getAttribute('aria-pressed'), 'true');
+      await go('profile-favorites');
+      assert.equal(await page.getByText('Старт на тренажёрах', { exact: true }).count(), 1);
+      await page.getByRole('button', { name: 'Избранное: Старт на тренажёрах' }).click();
+      await page.getByText('В избранном пока пусто').waitFor();
+      await go('programs-machines2');
+      await page.locator('[data-program-id="machines2"] summary').first().click();
+      await page.getByRole('button', { name: /Запланировать:/ }).first().click();
+      const planner = page.getByRole('dialog', { name: 'Добавить в календарь' });
+      await planner.getByLabel('Дата тренировки').fill(next);
+      await planner.getByRole('button', { name: 'Сохранить' }).click();
+      await page.getByText(/Сохранено на/).waitFor();
+      assert.equal(await page.evaluate(async (day) => {
+        const { loadState, flush } = await import('./store.js');
+        const { dayKey } = await import('./logic.js');
+        await flush();
+        const { workouts, settings } = await loadState();
+        return settings.activeProgram == null && workouts.some((w) => w.programID === 'machines2' &&
+          dayKey(new Date(w.date)) === day && w.planned && !w.startedAt && w.exercises.length > 0);
+      }, next), true);
     }
     assert.deepEqual(errors, []);
     await context.close();

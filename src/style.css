@@ -58,6 +58,8 @@ body {
   -webkit-tap-highlight-color: transparent; -webkit-font-smoothing: antialiased;
 }
 [hidden] { display: none !important; }
+[data-act="favorite"][aria-pressed="true"] { color: var(--accent); }
+[data-act="favorite"][aria-pressed="true"] svg { fill: currentColor; }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: inherit; }
 button { cursor: pointer; -webkit-user-select: none; user-select: none; }
 button:active { opacity: 0.7; }

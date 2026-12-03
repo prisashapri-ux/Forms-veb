@@ -375,7 +375,39 @@ function premiumLine(iconName, title, detail, href, action = '') {
     : `<button class="premium-line" ${action}>${content}</button>`;
 }
 
+const favoriteKey = (kind, id) => `${kind}:${id}`;
+const isFavorite = (kind, id) => L.cleanFavorites(state.settings.favorites).includes(favoriteKey(kind, id));
+
+function favoriteButton(kind, id, title) {
+  return `<button class="icon-btn" data-act="favorite" data-kind="${kind}" data-id="${esc(id)}" aria-label="Избранное: ${esc(title)}" aria-pressed="${isFavorite(kind, id)}">${icon.heart}</button>`;
+}
+
+function viewFavorites() {
+  const items = L.cleanFavorites(state.settings.favorites).flatMap((key) => {
+    const split = key.indexOf(':');
+    const kind = key.slice(0, split), id = key.slice(split + 1);
+    const item = kind === 'program' ? L.programById(id) : kind === 'home' ? planById(id)
+      : kind === 'template' ? state.templates.find((t) => t.id === id)
+      : kind === 'exercise' ? state.exercises.find((e) => e.name === id)
+      : machines().find((m) => m.id === id);
+    if (!item) return [];
+    const title = item.title || item.name;
+    const content = `<span class="grow title">${esc(title)}</span>${icon.chev}`;
+    const target = kind === 'program' ? `#programs-${encodeURIComponent(id)}` : kind === 'home' || item.kind === 'home' ? `#plan-${encodeURIComponent(id)}`
+      : kind === 'template' ? `#build-gym-${encodeURIComponent(id)}` : '';
+    const open = kind === 'exercise' ? `data-act="exercise-info" data-name="${esc(id)}"` : `data-act="gym-open" data-id="${esc(id)}"`;
+    return [`<div class="item">${target ? `<a class="item-main" href="${target}">${content}</a>`
+      : `<button class="item-main" ${open}>${content}</button>`}${favoriteButton(kind, id, title)}</div>`];
+  });
+  return {
+    title: 'Избранное', top: topBack('#profile', 'Избранное'),
+    html: items.length ? `<section class="card list">${items.join('')}</section>`
+      : '<section class="card empty"><h2>В избранном пока пусто</h2><p>Сохраняй программы и материалы из каталога, чтобы быстро вернуться к ним.</p><a class="btn" href="#programs">Программы</a></section>',
+  };
+}
+
 function viewProfile(section) {
+  if (section === 'favorites') return viewFavorites();
   const { goal, targets } = nutritionToday();
   const theme = L.validTheme(state.settings.theme) ? state.settings.theme : 'system';
   const controls = section === 'goal' ? `<section class="premium-card premium-panel"><h2>Моя цель</h2>
@@ -391,6 +423,7 @@ function viewProfile(section) {
       <h3 class="premium-section">Персонализация</h3>
       <section class="premium-card premium-panel">
       ${premiumLine('chart', 'Моя цель', goalTitle(goal), '#profile-goal')}
+      ${premiumLine('gym', 'Избранное', 'Сохранённые программы и упражнения', '#profile-favorites')}
       ${premiumLine('gym', 'Питание', `${num(targets.kcal, 0)} ккал · ${num(targets.protein, 0)} г белка`, '#food')}
       ${premiumLine('ai', 'Оформление', 'Premium Fitness', '#profile-theme')}</section>${controls}
       <h3 class="premium-section">Данные и настройки</h3>
@@ -927,7 +960,7 @@ function calDay(k) {
 }
 
 /** Сохраняет тренировку на выбранный день, не открывая её. */
-function planDay(k, kind, id) {
+function planDay(k, kind, id, programID = state.settings.activeProgram) {
   let w;
   if (kind === 'tpl') {
     const t = (state.templates || []).find((x) => x.id === id);
@@ -935,7 +968,7 @@ function planDay(k, kind, id) {
     w = L.workoutFromProgram({ id: `tpl:${t.id}`, title: t.title, days: [{ title: t.title, items: t.items }] }, 0, doneWs(), groupOf);
     w.programDay = null;
   } else if (kind === 'program') {
-    const program = L.programById(state.settings.activeProgram);
+    const program = L.programById(programID);
     if (!program) return;
     w = L.workoutFromProgram(program, +id || 0, doneWs(), groupOf);
   } else {
@@ -1608,15 +1641,63 @@ function lockCard(w) {
 }
 
 // ───────── Программы и справочник ─────────
-function viewPrograms() {
+function viewPrograms(selected) {
   const active = state.settings.activeProgram;
-  const cards = L.PROGRAMS.map((p) => `<section class="card stack">
-    <div class="row">${thumb(p.days[0].items[0].exercise, { animate: true, size: 'lg' })}<div class="grow"><b style="font-size:19px">${esc(p.title)}</b><div class="small muted">${esc(p.level)} · ${p.perWeek} ${plural(p.perWeek, 'раз', 'раза', 'раз')} в неделю</div></div>${p.id === active ? '<span class="badge normal">активная</span>' : ''}</div>
+  const current = L.programById(selected);
+  const cards = (current ? [current] : L.PROGRAMS).map((p) => `<section class="card stack" data-program-id="${esc(p.id)}">
+    <div class="row">${thumb(p.days[0].items[0].exercise, { animate: true, size: 'lg' })}<div class="grow"><h2>${esc(p.title)}</h2><div class="small muted">${esc(p.level)} · ${p.perWeek} ${plural(p.perWeek, 'раз', 'раза', 'раз')} в неделю</div>${p.id === active ? '<span class="badge normal">активная</span>' : ''}</div>${favoriteButton('program', p.id, p.title)}</div>
     <p style="margin:0;font-size:15px">${esc(p.summary)}</p>
-    ${p.days.map((d, i) => `<div><b class="small">${i + 1}. ${esc(d.title)}</b> <span class="small muted">${estText(estItems(d.items))}</span><div class="small muted">${d.items.map((x) => `${esc(x.exercise)} ${x.sets}×${x.reps[0]}–${x.reps[1]}`).join(' · ')}</div></div>`).join('')}
+    ${p.days.map((d, i) => `<details><summary><b>${i + 1}. ${esc(d.title)}</b> <span class="small muted">${estText(estItems(d.items))} · ${d.items.length} упр.</span></summary>
+      <div class="list">${d.items.map((x) => `<button class="item" data-act="exercise-info" data-name="${esc(x.exercise)}"><span class="grow">${esc(x.exercise)}</span><span class="small muted">${x.sets}×${x.reps[0]}–${x.reps[1]}</span>${icon.chev}</button>`).join('')}</div>
+      <button class="btn secondary block" data-act="plan-program-day" data-id="${esc(p.id)}" data-index="${i}" aria-label="Запланировать: ${esc(d.title)}">В календарь</button></details>`).join('')}
     ${p.id === active ? '<button class="btn secondary" data-act="set-program" data-id="">Отключить программу</button>' : `<button class="btn" data-act="set-program" data-id="${p.id}">Тренироваться по ней</button>`}
   </section>`).join('');
-  return { title: 'Программы', top: topBack('#diary', 'Программы'), html: `${workoutNav('diary-program')}<p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>${cards}` };
+  return {
+    title: current?.title || 'Программы', top: topBack(current ? '#programs' : '#diary', current?.title || 'Программы'),
+    html: `${workoutNav('diary-program')}${current ? '' : `<div class="field"><label for="program-query">Найти программу</label>
+      <input id="program-query" type="search" value="${esc(ui.programQuery || '')}"></div>
+      <label><input type="checkbox" id="program-favorites" ${ui.programFavorites ? 'checked' : ''}> Только избранные</label>
+      <p id="program-empty" class="card muted" role="status" hidden>Подходящих программ нет.</p>`}
+      <p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>${cards}`,
+    after() {
+      $('#program-query')?.addEventListener('input', (ev) => { ui.programQuery = ev.target.value; filterPrograms(); });
+      $('#program-favorites')?.addEventListener('change', (ev) => { ui.programFavorites = ev.target.checked; filterPrograms(); });
+      filterPrograms();
+    },
+  };
+}
+
+function filterPrograms() {
+  const empty = $('#program-empty');
+  if (!empty) return;
+  const q = searchKey(ui.programQuery || '');
+  const cards = [...document.querySelectorAll('[data-program-id]')];
+  for (const card of cards) {
+    card.hidden = !searchKey(card.textContent).includes(q) || !!(ui.programFavorites && !isFavorite('program', card.dataset.programId));
+  }
+  empty.hidden = cards.some((card) => !card.hidden);
+}
+
+function planProgramDay(programID, index) {
+  const program = L.programById(programID);
+  const programDay = program?.days[index];
+  if (!programDay) return;
+  const today = dayKey(new Date());
+  openSheet({
+    title: 'Добавить в календарь', right: 'Сохранить',
+    body: `<p>${esc(program.title)} · ${esc(programDay.title)}</p><div class="field">
+      <label for="program-day">Дата тренировки</label><input type="date" id="program-day" min="${today}" value="${today}" required></div>
+      <p id="program-day-error" class="small muted" role="status"></p>`,
+    onRight(sheet) {
+      const input = $('#program-day', sheet);
+      if (!input.checkValidity() || !/^\d{4}-\d{2}-\d{2}$/.test(input.value) || dayKey(L.dayDate(input.value)) !== input.value) {
+        $('#program-day-error', sheet).textContent = 'Выбери сегодняшнюю или будущую дату.';
+        input.focus();
+        return;
+      }
+      planDay(input.value, 'program', index, programID);
+    },
+  });
 }
 
 function viewCatalog() {
@@ -1710,6 +1791,7 @@ function viewPlan(id) {
       </section>
       ${h.summary ? `<p class="footnote" style="margin-top:-8px">${esc(h.summary)}</p>` : ''}
       ${h.stage ? levelCard(h) : ''}
+      <div class="row"><b>Избранное</b>${favoriteButton('home', h.id, h.title)}</div>
       <div class="section-caption">Один круг · отдых ${h.rest} с${h.rounds > 1 ? `, между кругами ${h.roundRest} с` : ''}</div>
       <section class="card list thumbs">${list}</section>
       ${h.items.length ? `<button class="btn block" data-act="play" data-id="${h.id}">${icon.play} Начать</button>` : '<p class="footnote">Добавь упражнения, чтобы начать.</p>'}`,
@@ -2953,7 +3035,8 @@ function previewCloudImport(source) {
 }
 
 function clearDemo(rerender = true) {
-  const keep = { theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds, activeProgram: rerender ? null : state.settings.activeProgram };
+  const keep = { theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
+    favorites: L.cleanFavorites(state.settings.favorites), activeProgram: rerender ? null : state.settings.activeProgram };
   state = { ...L.emptyState(), aiChats: state.aiChats, machines: state.machines };
   state.settings = { ...state.settings, ...keep };
   save();
@@ -3025,7 +3108,8 @@ document.addEventListener('click', (ev) => {
           machineExerciseNames.has(String(exercise.name).toLocaleLowerCase('ru')));
         const demoNames = new Set(demo.exercises.map((exercise) => exercise.name.toLocaleLowerCase('ru')));
         demo.exercises.push(...gymExercises.filter((exercise) => !demoNames.has(exercise.name.toLocaleLowerCase('ru'))));
-        state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds }, aiChats: state.aiChats, machines: state.machines };
+        state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
+          favorites: L.cleanFavorites(state.settings.favorites) }, aiChats: state.aiChats, machines: state.machines };
       } save(); render(true); break;
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
     case 'erase': if (cloudConfig) break; confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;
@@ -3051,6 +3135,26 @@ document.addEventListener('click', (ev) => {
     }
     case 'start-program': newWorkout(L.programById(state.settings.activeProgram), +el.dataset.day); break;
     case 'set-program': state.settings.activeProgram = el.dataset.id || null; save(); go('diary'); break;
+    case 'plan-program-day': planProgramDay(el.dataset.id, Number(el.dataset.index)); break;
+    case 'favorite': {
+      const key = favoriteKey(el.dataset.kind, el.dataset.id);
+      const favorites = L.cleanFavorites(state.settings.favorites);
+      const marked = favorites.includes(key);
+      const next = L.cleanFavorites(marked ? favorites.filter((item) => item !== key) : [...favorites, key]);
+      if (!marked && !next.includes(key)) { toast('Не удалось добавить в избранное'); break; }
+      state.settings.favorites = next;
+      save();
+      el.setAttribute('aria-pressed', String(!marked));
+      if (route().name === 'programs') filterPrograms();
+      else if (route().name === 'profile' && route().arg === 'favorites' && !el.closest('.sheet')) {
+        render();
+        $('#view')?.focus({ preventScroll: true });
+      }
+      flush().then((saved) => {
+        toast(saved ? (marked ? 'Убрано из избранного' : 'Добавлено в избранное') : 'Сохранение избранного не подтверждено.');
+      });
+      break;
+    }
     case 'add-exercise':
       exercisePicker((name) => { w.exercises.push({ name, sets: setsFromPrevious(name, w.date, w.id) }); save(); render(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 0); });
       break;

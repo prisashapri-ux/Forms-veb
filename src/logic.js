@@ -473,6 +473,12 @@ function bodyTips(points, sessions, now) {
 
 export const validTheme = (theme) => ['system', 'light', 'dark'].includes(theme);
 
+export function cleanFavorites(value) {
+  const keys = Array.isArray(value) ? value : [];
+  return [...new Set(keys.filter((key) => typeof key === 'string' && key.length <= 120 &&
+    /^(?:program|home|template|exercise|machine):\S[^\r\n]*$/u.test(key)))].slice(0, 300);
+}
+
 export function emptyState() {
   return {
     measurements: [],
@@ -482,7 +488,7 @@ export function emptyState() {
     templates: [],
     machines: [],
     aiChats: [],
-    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120 },
+    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, favorites: [] },
   };
 }
 
@@ -694,6 +700,7 @@ const finite = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >
 /** Читает резервную копию iOS- или веб-версии. Бросает Error с понятным текстом. */
 function backupSettings(s = {}) {
   const out = {};
+  if (Array.isArray(s.favorites)) out.favorites = cleanFavorites(s.favorites);
   if (validTheme(s.theme)) out.theme = s.theme;
   if (s.activeProgram === null || typeof s.activeProgram === 'string') out.activeProgram = s.activeProgram;
   if (s.nutritionGoal === null || Object.prototype.hasOwnProperty.call(GOALS, s.nutritionGoal)) out.nutritionGoal = s.nutritionGoal;
