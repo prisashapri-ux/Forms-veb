@@ -202,7 +202,7 @@ export function openCloud(config, status) {
     status.records(state);
   }
 
-  function save(state) {
+  function save(state, { workoutDrafts } = {}) {
     const account = current;
     if (!account || stopping) return Promise.resolve(false);
     try {
@@ -211,6 +211,7 @@ export function openCloud(config, status) {
       account.invalid = false;
       account.view = projection;
       account.media = deviceMedia(state, account.media, catalogMachineIds);
+      if (workoutDrafts) account.workoutDrafts = workoutDrafts;
       if (account.journal.pending.size) notify(account, navigator.onLine ? 'pending' : 'offline');
       const saved = account.persist();
       requestSync(800);
@@ -307,8 +308,9 @@ export function openCloud(config, status) {
     deleteAccount, stop, save, requestSync, refreshView,
     user: () => current?.user,
     workoutDrafts: () => current?.workoutDrafts || {},
-    saveWorkoutDrafts(drafts) {
-      if (!current || stopping) return;
+    saveWorkoutDrafts(drafts, state) {
+      if (state) return save(state, { workoutDrafts: drafts });
+      if (!current || stopping) return Promise.resolve(false);
       current.workoutDrafts = drafts;
       return current.persist();
     },

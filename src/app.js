@@ -2356,12 +2356,14 @@ function finishPlayer(completed) {
 const stepper = (val, act, extra, label) => `<span class="stepper" role="group" aria-label="${esc(label)}"><button data-act="${act}" data-d="-1" ${extra} aria-label="Меньше">−</button><b class="tabular">${val}</b><button data-act="${act}" data-d="1" ${extra} aria-label="Больше">+</button></span>`;
 
 const workoutDrafts = () => cloudConfig ? cloud?.workoutDrafts() || {} : state.workoutDrafts || {};
-function storeWorkoutDraft(draft, remove = false) {
+function storeWorkoutDraft(draft, { remove = false, includeTemplate = false } = {}) {
   const drafts = { ...workoutDrafts() };
   if (remove) delete drafts[draft.key];
   else drafts[draft.key] = draft;
-  if (cloudConfig) cloud?.saveWorkoutDrafts(drafts);
-  else { state.workoutDrafts = drafts; save(); flush(); }
+  if (cloudConfig) return cloud?.saveWorkoutDrafts(drafts, includeTemplate ? state : undefined);
+  state.workoutDrafts = drafts;
+  save();
+  return flush();
 }
 
 function viewBuild(arg) {
@@ -2407,7 +2409,7 @@ function viewBuild(arg) {
   };
 }
 
-function builderAct(act, el) {
+async function builderAct(act, el) {
   const d = ui.draft;
   if (!d) return;
   const t = d.t, i = +el.dataset.i, dv = +el.dataset.d;
@@ -2433,22 +2435,30 @@ function builderAct(act, el) {
   } else if (act === 'b-save') {
     if (!t.items.length) { toast('Добавь хотя бы одно упражнение'); return; }
     const clean = L.cleanTemplate({ ...t, title: t.title.trim() || (t.kind === 'home' ? 'Моя тренировка дома' : 'Моя тренировка') });
+    if (!clean) { toast('Проверь упражнения в тренировке'); return; }
     state.templates ||= [];
     const k = state.templates.findIndex((x) => x.id === clean.id);
     if (k >= 0) state.templates[k] = clean; else state.templates.push(clean);
-    storeWorkoutDraft(d, true); save(); ui.draft = null;
+    if (!(await storeWorkoutDraft(d, { remove: true, includeTemplate: true }))) {
+      toast('Сохранение тренировки не подтверждено. Попробуй ещё раз.');
+      return;
+    }
     toast('Тренировка сохранена');
-    go(clean.kind === 'home' ? `plan-${clean.id}` : 'diary');
+    if (ui.draft === d) { ui.draft = null; go(clean.kind === 'home' ? `plan-${clean.id}` : 'diary'); }
     return;
   } else if (act === 'b-discard') {
     confirmSheet('Удалить черновик?', 'Правки в конструкторе будут удалены.', 'Удалить', () => {
-      storeWorkoutDraft(d, true); ui.draft = null; render();
+      storeWorkoutDraft(d, { remove: true }); ui.draft = null; render();
     });
     return;
   } else if (act === 'b-delete') {
-    confirmSheet('Удалить тренировку?', `«${t.title || 'Без названия'}» пропадёт из списка. Записи в дневнике останутся.`, 'Удалить', () => {
+    confirmSheet('Удалить тренировку?', `«${t.title || 'Без названия'}» пропадёт из списка. Записи в дневнике останутся.`, 'Удалить', async () => {
       state.templates = (state.templates || []).filter((x) => x.id !== t.id);
-      storeWorkoutDraft(d, true); save(); ui.draft = null; go(t.kind === 'home' ? 'home' : 'diary');
+      if (!(await storeWorkoutDraft(d, { remove: true, includeTemplate: true }))) {
+        toast('Удаление не сохранено. Попробуй ещё раз.');
+        return;
+      }
+      if (ui.draft === d) { ui.draft = null; go(t.kind === 'home' ? 'home' : 'diary'); }
     });
     return;
   }
@@ -2929,8 +2939,11 @@ function historyList(histories, records) {
       const metric = kind === 'strength' ? (rows.some((r) => r.stats.max > 0) ? 'max' : 'reps')
         : kind === 'cardio' ? (rows.some((r) => r.stats.distance > 0) ? 'distance' : 'minutes') : 'seconds';
       const best = records ? rows.reduce((a, b) => a.stats[metric] >= b.stats[metric] ? a : b) : rows.at(-1);
+      const firstMax = rows[0].stats.max, lastMax = best.stats.max;
+      const delta = !records && kind === 'strength' && rows.length > 1 && firstMax > 0 && lastMax > 0 ? lastMax - firstMax : null;
       return `<a class="item" href="#ex-${encodeURIComponent(name)}" data-history-name="${esc(name)}" data-history-kind="${kind}" data-history-group="${esc(group)}">
-        ${thumb(name)}<span class="grow"><span class="title">${esc(name)}</span><span class="sub">${activityLabels[kind]} · ${historyRowValue(best, kind)}</span></span>${icon.chev}</a>`;
+        ${thumb(name)}<span class="grow"><span class="title">${esc(name)}</span><span class="sub">${activityLabels[kind]} · ${historyRowValue(best, kind)}</span></span>
+        ${delta != null ? `<span class="delta ${delta >= 0 ? 'good' : 'bad'}">${signed(delta, 1)} кг</span>` : ''}${icon.chev}</a>`;
     }).join('')}</div></section>`;
 }
 
@@ -3080,14 +3093,15 @@ function viewExercise(nameEnc) {
   const series = exerciseHistory(analyticsWorkouts(), groupOf, name);
   if (!series.length) return { title: name, top, html: '<section class="card empty"><p>По этому упражнению пока нет подходов.</p></section>' };
   const { rows, kind } = series.find((x) => x.kind === analyticsFilter.detail) || series[0];
-  const metrics = kind === 'strength' ? (rows.some((r) => r.stats.max > 0) ? [['max', 'Расчётный максимум, кг'], ['weight', 'Вес, кг'], ['reps', 'Повторы']] : [['reps', 'Повторы']])
+  const metrics = kind === 'strength' ? (rows.some((r) => r.stats.max > 0)
+    ? [['max', 'Расчётный максимум, кг', '1ПМ'], ['weight', 'Вес, кг', 'Вес'], ['reps', 'Повторы'], ['volume', 'Тоннаж, кг', 'Тоннаж']] : [['reps', 'Повторы']])
     : kind === 'cardio' ? [['distance', 'Дистанция, км'], ['minutes', 'Время, мин']] : [['seconds', 'Время работы, с']];
   const available = metrics.filter(([key]) => rows.some((r) => r.stats[key] > 0));
   const [metric, label] = available.find(([key]) => key === analyticsFilter.metric) || available[0] || metrics[0];
   const points = rows.filter((r) => r.stats[metric] > 0).map((r) => ({ date: r.workout.date, value: r.stats[metric] }));
   const selector = (items, selected, action, title) => items.length > 1
-    ? `<div class="seg" role="group" aria-label="${title}">${items.map(([key, text]) =>
-      `<button class="${key === selected ? 'on' : ''}" aria-pressed="${key === selected}" data-act="${action}" data-value="${key}">${text}</button>`).join('')}</div>` : '';
+    ? `<div class="seg" role="group" aria-label="${title}">${items.map(([key, text, short]) =>
+      `<button class="${key === selected ? 'on' : ''}" aria-pressed="${key === selected}" data-act="${action}" data-value="${key}">${short || text}</button>`).join('')}</div>` : '';
   const history = [...rows].reverse().map(({ workout, sets, stats }) =>
     `<a class="item" href="#w-${esc(workout.id)}"><span class="grow"><span class="title">${fmtDay(workout.date)}</span>
       <span class="sub tabular">${sets.map((s) => setText(s, name, workout)).join(', ')}</span></span>

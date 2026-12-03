@@ -38,6 +38,7 @@ try {
       checks.push(challenge === requests.at(-1).code_challenge);
       return route.fulfill(checks.at(-1) ? { json: session } : { status: 400, json: { msg: 'Verifier mismatch' } });
     }
+    if (url.pathname === '/auth/v1/token' && url.searchParams.get('grant_type') === 'password') return route.fulfill({ json: session });
     if (url.pathname === '/auth/v1/verify' && payload.type === 'invite') {
       return route.fulfill(inviteTokens.delete(payload.token_hash)
         ? { json: session }
@@ -46,6 +47,7 @@ try {
     if (url.pathname === '/rest/v1/forma_members') {
       return route.fulfill({ json: admit ? [{ user_id: user.id }] : [] });
     }
+    if (url.pathname === '/rest/v1/forma_records') return route.fulfill({ json: [] });
     if (url.pathname === '/auth/v1/user' && request.method() === 'PUT') {
       checks.push(payload.password === 'synthetic-passphrase');
       return route.fulfill({ json: user });
@@ -111,7 +113,54 @@ try {
   await page.getByRole('button', { name: 'Задать пароль' }).click();
   await page.getByText('Пароль задан. Войди в Forma.').waitFor();
   assert.deepEqual(checks, [true, true, true, true, true]);
-  console.log('PASS mocked Auth: PKCE recovery, password reset, logout failure, membership-denied/expired/admitted invites, callback cleanup');
+
+  const vaultId = `forma-v1:${fakeOrigin}:${user.id}`;
+  const password = 'synthetic-passphrase';
+  const draftTitle = 'Синтетический черновик в защищённом кеше';
+  await page.addInitScript((id) => {
+    window.testVaultWrites = [];
+    const originalPut = IDBObjectStore.prototype.put;
+    IDBObjectStore.prototype.put = function (value, key) {
+      const request = originalPut.call(this, value, key);
+      if (key === id) this.transaction.addEventListener('complete', () => window.testVaultWrites.push(value), { once: true });
+      return request;
+    };
+  }, vaultId);
+  async function signInBuilder() {
+    await page.getByLabel('Электронная почта').fill(user.email);
+    await page.getByLabel('Пароль', { exact: true }).fill(password);
+    await page.getByRole('button', { name: 'Войти', exact: true }).click();
+    await page.getByLabel('Название', { exact: true }).waitFor();
+  }
+  await page.goto(new URL('#build-gym', base).href);
+  await page.reload();
+  await signInBuilder();
+  await page.getByLabel('Название', { exact: true }).fill(draftTitle);
+  await page.getByRole('button', { name: 'Добавить упражнение' }).click();
+  await page.getByRole('searchbox', { name: 'Найти упражнение' }).fill('Отжимания');
+  await page.locator('[data-pick="Отжимания"]').click();
+  await page.waitForFunction(() => window.testVaultWrites.length >= 3);
+  await page.reload();
+  await signInBuilder();
+  assert.equal(await page.getByLabel('Название', { exact: true }).inputValue(), draftTitle);
+  await page.getByText('Отжимания', { exact: true }).waitFor();
+  await page.locator('main [data-act="b-save"]').click();
+  await page.waitForFunction(() => window.testVaultWrites.length >= 2);
+  const saved = await page.evaluate(async ({ id, secret, title }) => {
+    const { deriveKey, unseal } = await import('./vault.js');
+    const snapshots = window.testVaultWrites;
+    const key = await deriveKey(secret, snapshots[0].salt);
+    return Promise.all(snapshots.map(async (value) => {
+      const { journal, workoutDrafts } = JSON.parse(await unseal(key, id, value));
+      return {
+        draft: workoutDrafts.gym?.t.title === title,
+        template: journal.pending.some(([, entry]) => entry.kind === 'template' && entry.payload?.title === title),
+      };
+    }));
+  }, { id: vaultId, secret: password, title: draftTitle });
+  assert.ok(saved.every(({ draft, template }) => draft || template), 'Saving a template removed the only copy of the draft');
+  assert.ok(saved.some(({ draft, template }) => !draft && template), 'The template and draft removal were not saved together');
+  console.log('PASS mocked Auth: recovery, password reset, logout failure, membership and invites, callback cleanup, encrypted workout draft persistence');
 } finally {
   await browser.close();
 }

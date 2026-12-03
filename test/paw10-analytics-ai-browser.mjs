@@ -46,6 +46,14 @@ try {
         id: 'audit-chat', title: 'Синтетический перенос', created: Date.now(), updated: Date.now(),
         msgs: [{ role: 'assistant', text: 'Предложение перенести тренировку.\n[[workout ' + JSON.stringify(change) + ']]\n[[workout повреждённая команда' }],
       }];
+      add('legacyScheduled', lift, at(4), [{ weight: 30, reps: 8, isDone: false }], { planned: true, finishedAt: null });
+      const legacyProposal = { title: 'Ранее сохранённый план', date: dayKey(new Date(at(4))), exercises: [{ name: lift }] };
+      const invalidProposal = { ...legacyProposal, date: '2026-02-31' };
+      state.aiChats.push({
+        id: 'legacy-chat', title: 'Синтетическая старая история', created: Date.now(), updated: Date.now(),
+        msgs: [{ role: 'assistant', text: [invalidProposal, legacyProposal].map((item) => '[[workout ' + JSON.stringify(item) + ']]').join('\n'),
+          planned: { 1: 'legacyScheduled' } }],
+      });
       saveState(state);
       await flush();
       return day;
@@ -100,6 +108,10 @@ try {
         return [dayKey(new Date(w.date)), w.title, w.planned, s.workouts.filter((entry) => entry.id === w.id).length];
       });
       assert.deepEqual(value, [next, 'Перенос · синтетика', true, 1]);
+      await page.getByRole('button', { name: 'История', exact: true }).click();
+      await page.getByText('Синтетическая старая история').click();
+      assert.equal(await page.getByRole('link', { name: 'В календаре · открыть' }).getAttribute('href'), '#w-legacyScheduled');
+      assert.equal(await page.getByRole('button', { name: /В календарь на/ }).count(), 0);
     }
     if (!focus || focus === 'favorites') {
       await go('programs');
@@ -147,7 +159,7 @@ try {
     }
     assert.deepEqual(errors, []);
     await context.close();
-    console.log(`PASS ${focus || 'analytics + AI'} (${colorScheme})`);
+    console.log(`PASS ${focus || 'analytics, AI, favorites and planning'} (${colorScheme})`);
   }
 } finally {
   await browser.close();
