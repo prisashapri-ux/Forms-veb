@@ -61,3 +61,12 @@ test('следующий день программы наступает посл
   assert.equal(L.nextDay(program, [{ ...workout, finishedAt: date, exercises: [] }], groupOf), 0);
   assert.equal(L.nextDay(program, [workout], groupOf), 1);
 });
+
+test('силовой шаблон не подставляет секунды из домашней тренировки как повторы', () => {
+  const program = { id: 'example', days: [{ title: 'Силовая', items: [{ exercise: 'Отжимания', sets: 1, reps: [8, 12] }] }] };
+  const sets = [{ weight: 0, reps: 30, count: 12, isDone: true }];
+  const date = '2026-01-15T12:00:00.000Z';
+  const home = { id: 'timed', date, programID: 'home:example', finishedAt: date, exercises: [{ name: 'Отжимания', sets }] };
+  const result = L.workoutFromProgram(program, 0, [home], () => 'chest', new Date('2026-01-16T12:00:00.000Z'));
+  assert.deepEqual(result.exercises[0].sets, [{ weight: 0, reps: 8, isWarmup: false, isDone: false }]);
+});

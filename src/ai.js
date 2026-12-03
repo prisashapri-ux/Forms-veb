@@ -67,17 +67,21 @@ function validCommandDay(day) {
 export function parseExercises(text) {
   const exercises = [];
   const workouts = [];
+  let nextSlot = 0;
   const clean = String(text).replace(/\[\[\s*workout\s*(\{[^\n]*\})\s*\]\]/g, (_, json) => {
     try {
       const o = JSON.parse(json);
-      if (o.date != null && o.date !== '' && !validCommandDay(o.date)) return '';
-      const date = o.date || null;
       const exs = (Array.isArray(o.exercises) ? o.exercises : []).map(cleanEx).filter(Boolean).slice(0, 10);
       const replace = /^[\w-]{4,40}$/.test(String(o.replace || '')) ? String(o.replace) : null;
-      if (o.replace != null && !replace) return '';
       const remove = !!(replace && o.remove === true);
+      if ((!exs.length && !remove) || nextSlot >= 7) return '';
+      // Keep the slot older builds used to persist per-proposal calendar changes.
+      const slot = nextSlot++;
+      if (o.date != null && o.date !== '' && !validCommandDay(o.date)) return '';
+      if (o.replace != null && !replace) return '';
+      const date = o.date || null;
       const title = String(o.title || '').replace(/\s+/g, ' ').trim().slice(0, 50);
-      if ((exs.length || remove) && workouts.length < 7) workouts.push({ date, title: title || (replace ? '' : 'Тренировка'), exercises: remove ? [] : exs, ...(replace ? { replace } : {}), ...(remove ? { remove } : {}) });
+      workouts.push({ slot, date, title: title || (replace ? '' : 'Тренировка'), exercises: remove ? [] : exs, ...(replace ? { replace } : {}), ...(remove ? { remove } : {}) });
     } catch { /* битая строка: просто убираем */ }
     return '';
   }).replace(/\[\[\s*exercise\s*(\{[^\n]*?\})\s*\]\]/g, (_, json) => {

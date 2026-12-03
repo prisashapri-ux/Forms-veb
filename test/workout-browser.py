@@ -81,6 +81,16 @@ class Workouts(unittest.TestCase):
         self.page.get_by_role('searchbox', name='Найти упражнение').fill(name)
         self.page.locator(f'[data-pick="{name}"]').click()
 
+    def test_legacy_draft_can_start_on_same_record_id(self):
+        old = workout('legacy-draft', 'Синтетический старый черновик', [exercise('Отжимания', 0, 8)], finishedAt=None)
+        self.seed([old], 'w-legacy-draft')
+        self.page.get_by_role('button', name='Начать тренировку', exact=True).click()
+        expect(self.page.get_by_role('button', name='Готово')).to_be_visible()
+        saved = self.saved()
+        self.assertEqual([row['id'] for row in saved], ['legacy-draft'])
+        self.assertTrue(saved[0]['startedAt'])
+        self.assertEqual(saved[0]['exercises'][0]['sets'][0]['reps'], 8)
+
     def test_empty_strength_row_then_bodyweight(self):
         self.seed([], 'diary')
         self.page.get_by_role('button', name='Пустая тренировка').click()

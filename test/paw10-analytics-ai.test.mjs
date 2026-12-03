@@ -12,3 +12,14 @@ test('ИИ: не показывает повреждённые команды и
   ].join('\n'));
   assert.deepEqual(result, { text: 'План остаётся прежним.', exercises: [], workouts: [] });
 });
+
+test('ИИ: новые проверки не меняют номера сохранённых предложений из старого чата', () => {
+  const result = parseExercises([
+    'Два предложения.',
+    '[[workout {"date":"2026-04-31","exercises":[{"name":"Отжимания"}]}]]',
+    '[[workout {"date":"2026-05-02","exercises":[{"name":"Приседания"}]}]]',
+  ].join('\n'));
+  assert.equal(result.workouts.length, 1);
+  assert.equal(result.workouts[0].slot, 1);
+  assert.equal(result.workouts[0].exercises[0].name, 'Приседания');
+});

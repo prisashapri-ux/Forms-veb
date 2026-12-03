@@ -1038,6 +1038,10 @@ function beginWorkout(w) {
   return true;
 }
 
+function isWorkoutDraft(w) {
+  return !w.planned && !w.startedAt && !w.finishedAt && !completedWorkout(w);
+}
+
 function newWorkout(fromProgram = null, dayIndex = 0) {
   if (resumeWorkout()) return;
   if (state.demo) clearDemo(false);
@@ -1196,9 +1200,8 @@ function planDay(k, kind, id, programID = state.settings.activeProgram) {
   w.planned = true;
   for (const e of w.exercises) for (const x of e.sets) x.isDone = false;
   state.workouts.push(w);
-  save(); closeSheet(); render();
+  save(); closeSheet(); render(); calDay(k);
   toast(`Сохранено на ${at.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}`);
-  setTimeout(() => calDay(k), 250);
 }
 
 // ───────── Мой зал: свои тренажёры с фото и настройками ─────────
@@ -1465,7 +1468,7 @@ function markWorkoutRow(w, ei, si) {
     toast(group === 'cardio' ? 'Укажи минуты или километры' : group === 'home' ? 'Укажи целое число секунд' : 'Проверь вес и укажи целое число повторов');
     return false;
   }
-  if (w.planned && !beginWorkout(w)) return false;
+  if ((w.planned || isWorkoutDraft(w)) && !beginWorkout(w)) return false;
   set.isDone = true;
   save();
   if (L.isActiveWorkout(w)) startTimer(state.settings.restSeconds || 120, w.id, set);
@@ -1550,7 +1553,8 @@ function viewWorkout(id) {
   const dateVal = dateInputValue(w.date);
   const vol = volumeOf(w);
   const active = L.isActiveWorkout(w);
-  const historical = !w.planned && !active;
+  const draft = isWorkoutDraft(w);
+  const historical = !w.planned && !active && !draft;
   const next = active && lockNext(w);
   const total = w.exercises.reduce((n, e) => n + e.sets.length, 0);
   const completed = w.exercises.reduce((n, e) => n + e.sets.filter((s) => markedSet(w, e, s)).length, 0);
@@ -1563,7 +1567,7 @@ function viewWorkout(id) {
     html: `${w.planned ? `<section class="card plan-card"><div><b id="workout-plan-date">${esc(planDateText(w.date))}</b>
           <div class="small muted">${w.exercises.length ? `Займёт ${estText(estWorkout(w))}. ` : ''}Время можно поменять в деталях. Напоминание можно добавить в системный календарь.</div></div>
           <div class="grid2"><button class="btn" data-act="w-start">${icon.play} Начать сейчас</button><button class="btn secondary" data-act="w-remind">${icon.bell} Напомнить</button></div></section>`
-        : ''}
+        : draft ? '<section class="card plan-card"><p class="small muted">Это черновик тренировки. Данные подходов сохранятся при старте.</p><button class="btn" data-act="w-start">Начать тренировку</button></section>' : ''}
       <section class="card workout-overview">
         <div class="workout-summary"><div><h2 id="workout-title">${esc(w.title)}</h2><p id="workout-day">${esc(fmtDay(w.date))}</p></div>
           ${active && w.startedAt ? `<span class="workout-elapsed">${icon.clock}<b id="w-clock" class="num" aria-label="Время тренировки">${clockText(w)}</b></span>` : ''}</div>
@@ -2585,16 +2589,16 @@ const dayLabel = (k) => { const t = new Date(`${k}T12:00:00`).toLocaleDateString
 /** Карточки тренировок, которые подобрал ИИ: каждую можно сохранить в календарь как запланированную. */
 function aiPlanCards(workouts, m, i) {
   if (!workouts.length) return '';
-  const saved = (j) => { const id = m.planned?.[j]; return id && state.workouts.find((w) => w.id === id); };
+  const saved = ({ slot }) => { const id = m.planned?.[slot]; return id && state.workouts.find((w) => w.id === id); };
   const cards = workouts.map((wk, j) => {
     if (wk.replace) return aiEditCard(wk, m, i, j);
-    const w = saved(j);
-    const k = w ? dayKeyOf(w.date) : aiPlanDay(wk, j);
+    const w = saved(wk);
+    const k = w ? dayKeyOf(w.date) : aiPlanDay(wk, wk.slot);
     return `<div class="ai-plan"><div class="head"><span class="ai-plan-date">${esc(dayLabel(k))}</span><b>${esc(wk.title)}</b></div>
       <ol>${wk.exercises.map((x) => `<li>${esc(x.name)} <span class="muted">${x.sets}×${x.reps[0] === x.reps[1] ? x.reps[0] : `${x.reps[0]}–${x.reps[1]}`}${x.weight ? ` · ${num(x.weight, 1)} кг` : ''}</span></li>`).join('')}</ol>
       ${w ? `<div class="btns"><a class="btn small" href="#w-${w.id}">${icon.check} В календаре · открыть</a><button class="btn small ghost" data-act="remind-id" data-id="${w.id}">${icon.bell} Напомнить</button></div>` : `<button class="btn small" data-act="ai-plan" data-i="${i}" data-j="${j}">${icon.calendar} В календарь на ${esc(dayLabel(k))}</button>`}</div>`;
   }).join('');
-  const pending = workouts.filter((wk, j) => (wk.replace ? !m.applied?.[j] && aiTarget(wk) : !saved(j)));
+  const pending = workouts.filter((wk) => (wk.replace ? !m.applied?.[wk.slot] && aiTarget(wk) : !saved(wk)));
   const targets = pending.filter((wk) => wk.replace).map((wk) => wk.replace);
   return `${cards}${pending.length > 1 && targets.length === new Set(targets).size
     ? `<button class="btn block" data-act="ai-plan-all" data-i="${i}">${icon.plus} Проверить все предложения (${pending.length})</button>` : ''}`;
@@ -2606,12 +2610,12 @@ const exLine = (x) => `${esc(x.name)} <span class="muted">${x.sets}×${x.reps[0]
 /** Карточка изменения запланированной тренировки: было → стало, применяется кнопкой. */
 function aiEditCard(wk, m, i, j) {
   const w = aiTarget(wk);
-  if (m.applied?.[j]) {
+  if (m.applied?.[wk.slot]) {
     const now = state.workouts.find((q) => q.id === wk.replace);
     return `<div class="ai-plan"><div class="head"><b>${wk.remove ? 'Убрано из календаря' : 'Изменено в календаре'}</b></div>${now ? `<div class="btns"><a class="btn small" href="#w-${now.id}">${icon.check} Открыть</a></div>` : ''}</div>`;
   }
   if (!w) return `<div class="ai-plan"><div class="head"><b>Эта тренировка уже не в плане</b></div><p class="small muted" style="margin:0">Её выполнили, удалили или изменили раньше.</p></div>`;
-  const k = wk.date ? aiPlanDay(wk, j) : dayKeyOf(w.date);
+  const k = wk.date ? aiPlanDay(wk, wk.slot) : dayKeyOf(w.date);
   const was = `${esc(dayLabel(dayKeyOf(w.date)))} · ${esc(w.title)}`;
   if (wk.remove) return `<div class="ai-plan"><div class="head"><span class="ai-plan-date">${was}</span><b>Убрать из календаря</b></div><button class="btn small" data-act="ai-plan" data-i="${i}" data-j="${j}">${icon.x} Убрать</button></div>`;
   return `<div class="ai-plan"><div class="head"><span class="ai-plan-date">Было: ${was}</span><b>${esc(dayLabel(k))} · ${esc(wk.title || w.title)}</b></div>
@@ -2645,13 +2649,14 @@ function reviewAIPlan(m, proposals, indices) {
   const changes = indices.flatMap((j) => {
     const proposal = proposals[j];
     if (!proposal) return [];
+    const { slot } = proposal;
     if (proposal.replace) {
       const target = aiTarget(proposal);
-      if (!target || m.applied?.[j]) return [];
-      return [{ j, proposal, target, snapshot: JSON.stringify(target), day: proposal.date ? aiPlanDay(proposal, j) : dayKeyOf(target.date) }];
+      if (!target || m.applied?.[slot]) return [];
+      return [{ slot, proposal, target, snapshot: JSON.stringify(target), day: proposal.date ? aiPlanDay(proposal, slot) : dayKeyOf(target.date) }];
     }
-    if (m.planned?.[j] && state.workouts.some((workout) => workout.id === m.planned[j])) return [];
-    return [{ j, proposal, target: null, day: aiPlanDay(proposal, j) }];
+    if (m.planned?.[slot] && state.workouts.some((workout) => workout.id === m.planned[slot])) return [];
+    return [{ slot, proposal, target: null, day: aiPlanDay(proposal, slot) }];
   });
   if (!changes.length) { toast('Доступных изменений нет'); return; }
   const targets = changes.filter(({ target }) => target).map(({ target }) => target.id);
@@ -2667,20 +2672,20 @@ function reviewAIPlan(m, proposals, indices) {
       </div></div>`).join('')}</div>`,
     onRight: async () => {
       closeSheet();
-      if (changes.some(({ j, proposal, target, snapshot }) => target
-        ? m.applied?.[j] || JSON.stringify(aiTarget(proposal)) !== snapshot
-        : m.planned?.[j] && state.workouts.some((w) => w.id === m.planned[j]))) {
+      if (changes.some(({ slot, proposal, target, snapshot }) => target
+        ? m.applied?.[slot] || JSON.stringify(aiTarget(proposal)) !== snapshot
+        : m.planned?.[slot] && state.workouts.some((w) => w.id === m.planned[slot]))) {
         render();
         toast('План уже изменился. Проверь предложения ещё раз.');
         return;
       }
-      for (const { j, proposal, day } of changes) {
+      for (const { slot, proposal, day } of changes) {
         if (proposal.replace) {
           applyPlanEdit(proposal, day);
-          m.applied = { ...m.applied, [j]: true };
+          m.applied = { ...m.applied, [slot]: true };
         } else {
           const w = savePlanned(day, proposal.title, proposal.exercises);
-          m.planned = { ...m.planned, [j]: w.id };
+          m.planned = { ...m.planned, [slot]: w.id };
         }
       }
       saveAIChats();

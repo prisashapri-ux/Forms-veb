@@ -271,8 +271,9 @@ export function programRange(workout, name) {
 export function workoutFromProgram(program, dayIndex, workouts, groupOf, now = new Date()) {
   const day = program.days[dayIndex];
   const date = now.toISOString();
+  const gymHistory = workouts.filter((w) => !w.programID?.startsWith?.('home:'));
   const exercises = day.items.map((item) => {
-    const prev = previousEntry(workouts, item.exercise, date, undefined, groupOf);
+    const prev = previousEntry(gymHistory, item.exercise, date, undefined, groupOf);
     let plan = prev ? suggest(prev.e.sets, item.exercise, groupOf(item.exercise), item.reps)?.sets || [] : [];
     const working = plan.filter((p) => !p.isWarmup);
     if (!working.length) {
