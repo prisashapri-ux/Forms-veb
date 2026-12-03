@@ -11,7 +11,7 @@ export const GROUPS = {
 };
 
 export const METRIC_INFO = {
-  weight: { title: 'Вес', short: 'Вес', unit: 'кг', better: null, noise: 0.5, digits: 1 },
+  weight: { title: 'Вес', short: 'Вес', unit: 'кг', better: null, noise: 0.5, digits: 2 },
   muscleMass: { title: 'Мышцы', short: 'Мышцы', unit: 'кг', better: true, noise: 0.7, digits: 1 },
   fatPercent: { title: 'Жир, %', short: 'Жир, %', unit: '%', better: false, noise: 1.0, digits: 1 },
   fatMass: { title: 'Жир, кг', short: 'Жир, кг', unit: 'кг', better: false, noise: 1.0, digits: 1 },
@@ -25,6 +25,7 @@ export const METRIC_INFO = {
   score: { title: 'Оценка InBody', short: 'Оценка', unit: '', better: true, noise: null, digits: 0 },
 };
 export const PARTIAL_METRICS = ['weight', 'muscleMass', 'fatPercent'];
+export const WEIGHT_BOUNDS = [20, 350];
 
 export const SEGMENT_TITLES = {
   leftArm: 'Левая рука', rightArm: 'Правая рука', trunk: 'Торс', leftLeg: 'Левая нога', rightLeg: 'Правая нога',
@@ -84,6 +85,9 @@ export function isCalendarDay(key) {
   if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key) || key.startsWith('0000-')) return false;
   const date = new Date(`${key}T00:00:00Z`);
   return Number.isFinite(+date) && date.toISOString().slice(0, 10) === key;
+}
+export function isMeasurementTime(time) {
+  return typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
 }
 export function dayKey(d = new Date()) {
   const x = d instanceof Date ? d : new Date(d);
@@ -536,7 +540,8 @@ export function makeBackup(state) {
       for (const [k, s] of Object.entries(m.segmentMuscle || {})) segmentMuscle[k] = clean(s);
       for (const [k, s] of Object.entries(m.segmentFat || {})) segmentFat[k] = clean(s);
       return clean({
-        day: iso(dayDate(m.day)), localDay: m.day, isPartial: !!m.isPartial, values: { ...m.values },
+        day: iso(dayDate(m.day)), localDay: m.day, time: isMeasurementTime(m.time) ? m.time : undefined,
+        isPartial: !!m.isPartial, values: { ...m.values },
         dailyCalories: m.dailyCalories, idealWeight: m.idealWeight, toIdealWeight: m.toIdealWeight, toIdealFat: m.toIdealFat,
         toIdealMuscle: m.toIdealMuscle, age: m.age, heightCm: m.heightCm,
         extras: { ranges, segmentMuscle, segmentFat }, conditions: m.conditions || undefined, source: m.source || undefined,
@@ -736,6 +741,7 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
     for (const [k, v] of Object.entries(m.values || {})) if (METRIC_INFO[k] && finite(v, 0, 10000)) values[k] = v;
     state.measurements.push({
       day: typeof m.localDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.localDay) && dayKey(dayDate(m.localDay)) === m.localDay ? m.localDay : dayKey(d), isPartial: !!m.isPartial, values,
+      ...(isMeasurementTime(m.time) ? { time: m.time } : {}),
       dailyCalories: m.dailyCalories ?? null, idealWeight: m.idealWeight ?? null, toIdealWeight: m.toIdealWeight ?? null,
       toIdealFat: m.toIdealFat ?? null, toIdealMuscle: m.toIdealMuscle ?? null, age: m.age ?? null, heightCm: m.heightCm ?? null,
       ranges: m.extras?.ranges || {}, segmentMuscle: m.extras?.segmentMuscle || {}, segmentFat: m.extras?.segmentFat || {},
@@ -779,10 +785,21 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
   return state;
 }
 
+export function manualMeasurement({ day, time, weight }, today = dayKey()) {
+  if (!isCalendarDay(day) || day > today) return { field: 'day', error: 'Укажи дату замера не позже сегодняшней.' };
+  if (time && !isMeasurementTime(time)) return { field: 'time', error: 'Укажи время в формате ЧЧ:ММ.' };
+  const text = String(weight ?? '').trim();
+  const kg = /^\d+(?:[.,]\d{1,2})?$/.test(text) ? Number(text.replace(',', '.')) : NaN;
+  const [min, max] = WEIGHT_BOUNDS;
+  if (!(kg >= min && kg <= max)) return { field: 'weight', error: `Укажи вес от ${min} до ${max} кг, до двух знаков после запятой.` };
+  return { measurement: { day, ...(time ? { time } : {}), values: { weight: kg }, source: 'manual', isPartial: false } };
+}
+
 /** Замер из разобранного PDF плюс неполные замеры из таблицы истории. */
 export function measurementsFromReport(report, conditions) {
   const full = {
-    day: report.date, isPartial: false, values: { ...report.values }, ranges: report.ranges,
+    day: report.date, ...(isMeasurementTime(report.time) ? { time: report.time } : {}),
+    isPartial: false, values: { ...report.values }, ranges: report.ranges,
     segmentMuscle: report.segmentMuscle, segmentFat: report.segmentFat,
     dailyCalories: report.dailyCalories, idealWeight: report.idealWeight, toIdealWeight: report.toIdealWeight,
     toIdealFat: report.toIdealFat, toIdealMuscle: report.toIdealMuscle, age: report.age, heightCm: report.heightCm,
@@ -796,18 +813,19 @@ export function measurementsFromReport(report, conditions) {
   return [full, ...partial];
 }
 
-/** Добавляет замеры: полный заменяет любой, неполный не трогает существующий. */
+/** Отчёт заменяет запись своего дня, ручной замер — только ручной, история добавляет новые даты. */
 export function mergeMeasurements(existing, incoming) {
   const map = new Map(existing.map((m) => [m.day, m]));
+  const reportDays = new Set(existing.filter((m) => m.isPartial || m.source !== 'manual').map((m) => m.day));
+  const updates = new Map();
   let added = 0;
   for (const m of incoming) {
-    const old = map.get(m.day);
-    if (!old || (!m.isPartial && (old.isPartial || old.source)) || (!m.isPartial && !old.isPartial)) {
-      if (!old) added++;
-      map.set(m.day, m);
-    }
+    const old = updates.get(m.day) || map.get(m.day);
+    if (old && (m.isPartial || (m.source === 'manual' && (reportDays.has(m.day) || old.source !== 'manual')))) continue;
+    if (!old) added++;
+    updates.set(m.day, m);
   }
-  return { list: [...map.values()].sort((a, b) => a.day.localeCompare(b.day)), added };
+  return { list: [...existing.filter((m) => !updates.has(m.day)), ...updates.values()].sort((a, b) => a.day.localeCompare(b.day)), added };
 }
 
 export const SEGMENTS_ORDER = ['leftArm', 'trunk', 'rightArm', 'leftLeg', 'rightLeg'];

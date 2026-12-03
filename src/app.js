@@ -490,7 +490,8 @@ function viewBody() {
       <section class="premium-card premium-panel"><div class="premium-row"><div><h2>InBody</h2>
         <p class="premium-label">${measurement ? `Последний замер · ${fmtDay(measurement.day, false)}` : 'Замеров пока нет'}</p></div>
         <span class="premium-label premium-report-arrow" aria-hidden="true"><svg class="premium-svg" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg></span></div>
-        <button class="premium-primary" data-act="import-pdf">Импорт PDF InBody</button></section>
+        <button class="premium-primary" data-act="import-pdf">Импорт PDF InBody</button>
+        <button class="btn secondary block" data-act="weigh-in">Записать вес</button></section>
       <details class="premium-card premium-more" ${ui.bodyDetails ? 'open' : ''}><summary>${measurement ? 'Замеры и подробные показатели' : 'Другие способы начать'}</summary><div>${previous.html}</div></details>`,
     after: () => {
       const details = $('.premium-more');
@@ -609,7 +610,7 @@ function viewBodyDetails() {
   }
 
   const list = [...ms].reverse().slice(0, 12).map((m) => `<button class="item" data-act="measurement" data-day="${m.day}">
-      <div class="grow"><div class="title">${fmtDay(m.day)}</div><div class="sub">${m.isPartial ? 'из таблицы истории' : m.source ? 'вес' : (m.conditions ? conditionsText(m.conditions) : 'полный замер')}</div></div>
+      <div class="grow"><div class="title">${fmtDay(m.day)}${measurementTime(m)}</div><div class="sub">${measurementSource(m)}</div></div>
       <span class="value">${metricValue(m.values.weight, 'weight')}</span>${icon.chev}</button>`).join('');
 
   const backupNudge = !state.demo && (state.workouts.length + state.measurements.length) > 3 && (!state.settings.lastBackup || L.daysBetween(state.settings.lastBackup, new Date()) > 14)
@@ -644,18 +645,76 @@ function conditionsText(c) {
 }
 const isStandard = (c) => c && c.timeOfDay === 'morning' && c.fasted && !c.afterWorkout;
 
+function measurementSource(m) {
+  if (m.isPartial) return 'История InBody';
+  if (m.source === 'manual') return 'Ручной вес';
+  if (m.source) return 'Вес из копии';
+  return 'Отчёт InBody';
+}
+
+function measurementTime(m) {
+  return L.isMeasurementTime(m.time) ? ` · ${m.time}` : '';
+}
+
 function measurementSheet(day) {
   const m = state.measurements.find((x) => x.day === day);
   if (!m) return;
   const rows = Object.keys(METRIC_INFO).filter((k) => m.values[k] != null).map((k) => `<dt>${METRIC_INFO[k].title}</dt><dd>${metricValue(m.values[k], k)}</dd>`).join('');
   openSheet({
-    title: fmtDay(m.day), left: 'Закрыть',
-    body: `<div class="card"><dl class="kv">${rows}</dl>${m.conditions ? `<p class="small muted" style="margin:10px 0 0">Условия: ${conditionsText(m.conditions)}</p>` : ''}${m.isPartial ? '<p class="small muted" style="margin:10px 0 0">Неполный замер: взят из таблицы истории в более позднем отчёте.</p>' : ''}</div>
+    title: `${fmtDay(m.day)}${measurementTime(m)}`, left: 'Закрыть',
+    body: `<div class="card"><p class="small muted">${measurementSource(m)}</p><dl class="kv">${rows}</dl>${m.conditions ? `<p class="small muted" style="margin:10px 0 0">Условия: ${conditionsText(m.conditions)}</p>` : ''}${m.isPartial ? '<p class="small muted" style="margin:10px 0 0">Неполный замер: взят из таблицы истории в более позднем отчёте.</p>' : ''}</div>
       <button class="btn danger block" data-del>Удалить замер</button>`,
     onOpen: (el) => el.querySelector('[data-del]').addEventListener('click', () => {
       state.measurements = state.measurements.filter((x) => x.day !== day);
       save(); closeSheet(); render(); toast('Замер удалён');
     }),
+  });
+}
+
+function weighInSheet() {
+  const today = dayKey();
+  openSheet({
+    title: 'Записать вес',
+    body: `<form class="card stack" id="weigh-in-form" novalidate>
+      <div class="field"><label for="weigh-day">Дата замера</label><input id="weigh-day" name="day" type="date" value="${today}" max="${today}" required aria-describedby="weigh-existing weigh-error"></div>
+      <div class="field"><label for="weigh-time">Время замера (необязательно)</label><input id="weigh-time" name="time" type="time" aria-describedby="weigh-error"></div>
+      <div class="field"><label for="weigh-weight">Вес, кг</label><input id="weigh-weight" name="weight" inputmode="decimal" required aria-describedby="weigh-error"></div>
+      <p class="form-error" id="weigh-error" role="status" hidden></p>
+      <p class="warn" id="weigh-existing" role="status" hidden></p>
+      <button class="btn block" type="submit">Сохранить вес</button></form>`,
+    onOpen: (el) => {
+      const form = $('#weigh-in-form', el), date = $('#weigh-day', form);
+      const submit = $('button[type="submit"]', form), warning = $('#weigh-existing', form), error = $('#weigh-error', form);
+      function checkDay() {
+        const matches = state.demo ? [] : state.measurements.filter((m) => m.day === date.value);
+        const protectedDay = matches.some((m) => m.isPartial || m.source !== 'manual');
+        warning.textContent = protectedDay ? 'На эту дату уже есть замер. Он будет сохранён. Выбери другую дату.'
+          : matches.length ? 'Ручной вес за эту дату будет заменён.' : '';
+        warning.hidden = !matches.length;
+        submit.textContent = matches.length && !protectedDay ? 'Заменить вес' : 'Сохранить вес';
+        submit.disabled = protectedDay;
+        return !protectedDay;
+      }
+      date.addEventListener('input', checkDay);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if ((cloudConfig && !cloud?.user()) || !checkDay()) return;
+        for (const input of form.querySelectorAll('input')) input.removeAttribute('aria-invalid');
+        const { measurement, field, error: message } = L.manualMeasurement(Object.fromEntries(new FormData(form)));
+        if (!measurement) {
+          const input = form.elements[field];
+          input.setAttribute('aria-invalid', 'true');
+          error.textContent = message;
+          error.hidden = false;
+          input.focus();
+          return;
+        }
+        if (state.demo) clearDemo(false);
+        state.measurements = L.mergeMeasurements(state.measurements, [measurement]).list;
+        save(); closeSheet(); ui.bodyMetric = 'weight'; render(); toast('Вес сохранён');
+      });
+      checkDay();
+    },
   });
 }
 
@@ -696,7 +755,7 @@ async function importPdf(file) {
 function previewReport(report) {
   const prevFull = [...fullMeasurements()].reverse().find((m) => m.day < report.date);
   const cond = { timeOfDay: prevFull?.conditions?.timeOfDay || 'morning', fasted: prevFull?.conditions?.fasted ?? true, afterWorkout: prevFull?.conditions?.afterWorkout ?? false };
-  const exists = state.measurements.find((m) => m.day === report.date && !m.isPartial);
+  const exists = state.demo ? null : state.measurements.find((m) => m.day === report.date);
   const keys = ['weight', 'muscleMass', 'fatPercent', 'fatMass', 'score', 'water', 'protein', 'bone', 'visceralFat', 'bmi', 'fatFreeMass', 'bmr'];
   const rows = keys.filter((k) => report.values[k] != null).map((k) => `<dt>${METRIC_INFO[k].title}</dt><dd>${metricValue(report.values[k], k)}</dd>`).join('');
   const segN = Object.keys(report.segmentMuscle).length;
@@ -707,9 +766,9 @@ function previewReport(report) {
     <p class="warn" id="cond-warn" ${prevFull?.conditions && isStandard(prevFull.conditions) !== isStandard(cond) ? '' : 'hidden'}>Прошлый замер был в других условиях (${prevFull?.conditions ? conditionsText(prevFull.conditions) : ''}). Сравнивай такие замеры осторожно: вода и еда сдвигают вес и мышцы на 1–2 кг.</p>`;
   openSheet({
     title: 'Новый замер', right: 'Сохранить',
-    body: `<div class="card"><h2>${fmtDay(report.date)}${report.age ? `<span class="aside">${report.age} лет, ${num(report.heightCm, 0)} см</span>` : ''}</h2><dl class="kv">${rows}</dl>
+    body: `<div class="card"><h2>${fmtDay(report.date)}${measurementTime(report)}${report.age ? `<span class="aside">${report.age} лет, ${num(report.heightCm, 0)} см</span>` : ''}</h2><dl class="kv">${rows}</dl>
       <p class="small muted" style="margin:10px 0 0">${segN ? `Сегментный анализ: ${segN} из 5 частей тела. ` : ''}${report.history.length ? `Таблица истории: ${report.history.length} ${plural(report.history.length, 'замер', 'замера', 'замеров')}, прошлые добавятся как неполные.` : ''}</p>
-      ${exists ? '<p class="warn" style="margin:8px 0 0">Замер за этот день уже есть, он будет заменён.</p>' : ''}</div>
+      ${exists ? `<p class="warn" style="margin:8px 0 0">Замер за этот день будет заменён отчётом InBody. Источник существующего замера — ${measurementSource(exists).toLowerCase()}.</p>` : ''}</div>
       <div class="card"><h2>Условия замера</h2><div id="cond">${condHtml()}</div><p class="small muted" style="margin:8px 0 0">Честно сравнивать можно только замеры в одинаковых условиях. Лучше всего утром, натощак, до тренировки.</p></div>`,
     onOpen: (el) => {
       const box = el.querySelector('#cond');
@@ -3234,6 +3293,7 @@ document.addEventListener('click', (ev) => {
     case 'body-metric': ui.bodyMetric = el.dataset.m; render(); break;
     case 'seg-mode': ui.segMode = el.dataset.m; render(); break;
     case 'measurement': measurementSheet(el.dataset.day); break;
+    case 'weigh-in': weighInSheet(); break;
     case 'new-workout': closeSheet(); newWorkout(null, 0, el.dataset.day || null); break;
     case 'plan-day': planDay(el.dataset.day, el.dataset.kind, el.dataset.id); break;
     case 'gym-find': gymFind(); break;

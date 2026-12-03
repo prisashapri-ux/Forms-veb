@@ -1,4 +1,4 @@
-import { emptyState, cleanChats, cleanFavorites, cleanMachine, cleanTemplate, foodDetails, readBackup, validTheme, GOALS } from './logic.js';
+import { emptyState, cleanChats, cleanFavorites, cleanMachine, cleanTemplate, foodDetails, isMeasurementTime, readBackup, validTheme, GOALS } from './logic.js';
 
 const groups = [
   ['workouts', 'workout', 'id'], ['measurements', 'measurement', 'day'], ['food', 'food', 'id'],
@@ -76,7 +76,7 @@ function cleanPayload(kind, id, value, catalogMachineIds) {
     const { values, dailyCalories, idealWeight, toIdealWeight, toIdealFat, toIdealMuscle, age, heightCm, ranges,
       segmentMuscle, segmentFat, conditions, source, isPartial } = value;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(id) || !values || typeof values !== 'object' || Array.isArray(values)) return null;
-    return { day: id, values, dailyCalories, idealWeight, toIdealWeight, toIdealFat, toIdealMuscle, age, heightCm,
+    return { day: id, ...(isMeasurementTime(value.time) ? { time: value.time } : {}), values, dailyCalories, idealWeight, toIdealWeight, toIdealFat, toIdealMuscle, age, heightCm,
       ranges, segmentMuscle, segmentFat, conditions, source, isPartial: !!isPartial };
   }
   if (kind === 'exercise') {

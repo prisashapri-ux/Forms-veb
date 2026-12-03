@@ -2,6 +2,31 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/logic.js';
 
+test('ручной замер сохраняет вес с десятичной запятой, дату и указанное время', () => {
+  const { measurement } = L.manualMeasurement({ day: '2024-02-29', time: '08:05', weight: '73,25' }, '2026-12-02');
+  assert.deepEqual(measurement, { day: '2024-02-29', time: '08:05', values: { weight: 73.25 }, source: 'manual', isPartial: false });
+  const untimed = L.manualMeasurement({ day: '2026-12-02', time: '', weight: '73.25' }, '2026-12-02').measurement;
+  assert.equal(Object.hasOwn(untimed, 'time'), false);
+});
+
+test('ручной замер определяет поле с неверной датой, временем или весом', () => {
+  const valid = { day: '2026-12-02', time: '08:05', weight: '73,25' };
+  for (const [field, value] of [['day', '2026-11-31'], ['day', '2026-12-03'], ['time', '24:30'], ['weight', ''], ['weight', '999'], ['weight', '19.9'], ['weight', '0x40']]) {
+    assert.equal(L.manualMeasurement({ ...valid, [field]: value }, '2026-12-02').field, field, `${field}: ${value}`);
+  }
+});
+
+test('ручное взвешивание не затирает замер InBody или строку его истории за тот же день', () => {
+  const manual = { day: '2026-12-01', values: { weight: 73.25 }, source: 'manual', isPartial: false };
+  const report = { day: '2026-12-01', values: { weight: 74, muscleMass: 34 }, source: null, isPartial: false };
+  const history = { ...report, isPartial: true };
+  assert.deepEqual(L.mergeMeasurements([report], [manual]).list, [report]);
+  assert.deepEqual(L.mergeMeasurements([history], [manual]).list, [history]);
+  assert.deepEqual(L.mergeMeasurements([report, manual], [manual]).list, [report, manual]);
+  assert.deepEqual(L.mergeMeasurements([manual], [history]).list, [manual]);
+  assert.deepEqual(L.mergeMeasurements([manual], [report]).list, [report]);
+});
+
 const now = new Date(1_790_000_000 * 1000);
 const daysAgo = (n) => new Date(+now - n * 86_400_000);
 const session = (ago, items) => ({ date: daysAgo(ago), exercises: items.map(([name, group, weight, reps]) => ({ name, group, sets: Array(3).fill({ weight, reps }) })) });

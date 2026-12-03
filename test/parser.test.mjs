@@ -26,6 +26,12 @@ test('даты в заголовке отчёта требуют настоящ�
   assert.equal(parsePhrases(reportPhrases('29.02.24', '74,2'), 600).date, '2024-02-29');
 });
 
+test('время берётся из строки даты отчёта только при наличии корректного времени', () => {
+  assert.equal(parsePhrases(reportPhrases('28.11.2026 07:45', '74,2'), 600).time, '07:45');
+  assert.equal(parsePhrases(reportPhrases('28.11.2026 27:45', '74,2'), 600).time, undefined);
+  assert.equal(parsePhrases(reportPhrases('28.11.2026', '74,2'), 600).time, undefined);
+});
+
 // Пример отчёта с личными данными лежит только в приватном репозитории приложения.
 const sample = new URL('../../FormaTests/sample_inbody.pdf', import.meta.url);
 const has = fs.existsSync(sample);

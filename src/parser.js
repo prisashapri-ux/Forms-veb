@@ -1,7 +1,7 @@
 // Разбор PDF-отчёта InBody из DDX Fitness. Порт Forma/Import/InBodyParser.swift.
 // Порядок текста в отчёте перемешан, поэтому слова собираются во «фразы» с координатами,
 // а значения ищутся рядом с подписями: в той же строке и в той же колонке.
-import { isCalendarDay } from './logic.js';
+import { isCalendarDay, isMeasurementTime, WEIGHT_BOUNDS } from './logic.js';
 
 export const METRICS = [
   'weight', 'muscleMass', 'fatPercent', 'fatMass', 'water', 'protein',
@@ -101,12 +101,14 @@ export function parsePhrases(phrases, pageWidth) {
   const column = (p) => (p.midX < pageWidth / 2 ? 0 : 1);
   const sameRow = (a, b) => Math.abs(a.midY - b.midY) < Math.max(3, Math.min(a.height, b.height) * 0.35);
 
-  const dateText = firstMatch(/Дата\s*(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)/, texts);
+  const dateLine = texts.map((text) => text.match(/Дата\s*(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)(?:\s+(\d{1,2}:\d{2})(?!\d))?/)).find(Boolean);
+  const [, dateText, rawTime] = dateLine || [];
   const date = dateText && parseDay(dateText);
   if (!date) throw new InBodyError('В отчёте InBody нет корректной даты замера.');
+  const time = rawTime?.padStart(5, '0');
 
   const report = {
-    date, age: null, heightCm: null, values: {}, ranges: {},
+    date, ...(isMeasurementTime(time) ? { time } : {}), age: null, heightCm: null, values: {}, ranges: {},
     dailyCalories: null, idealWeight: null, toIdealWeight: null, toIdealFat: null, toIdealMuscle: null,
     segmentMuscle: {}, segmentFat: {}, history: [],
   };
@@ -198,7 +200,7 @@ export function parsePhrases(phrases, pageWidth) {
   report.segmentFat = segments(phrases, 'Содержание жира', column);
 
   sanitize(report);
-  if (report.values.weight == null) throw new InBodyError('В отчёте InBody нет допустимого значения веса (20–350 кг).');
+  if (report.values.weight == null) throw new InBodyError(`В отчёте InBody нет допустимого значения веса (${WEIGHT_BOUNDS.join('–')} кг).`);
   return report;
 }
 
@@ -249,7 +251,7 @@ export function normStatus(text) {
 
 // Границы правдоподобия: отбрасываем явный мусор разбора (как InBodyParser.plausible в iOS-версии).
 const PLAUSIBLE = {
-  weight: [20, 350], muscleMass: [5, 150], fatPercent: [1, 75], fatMass: [0.5, 250], water: [5, 150],
+  weight: WEIGHT_BOUNDS, muscleMass: [5, 150], fatPercent: [1, 75], fatMass: [0.5, 250], water: [5, 150],
   protein: [1, 50], bone: [0.5, 15], visceralFat: [0, 60], bmi: [8, 80], fatFreeMass: [10, 250],
   bmr: [500, 5000], score: [0, 100],
 };

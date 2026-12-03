@@ -104,6 +104,23 @@ test('food macros and meal survive backup and sync without inventing values for 
   );
 });
 
+test('measurement time survives backup and sync with the original day key and source', async () => {
+  const state = emptyState();
+  state.measurements = [
+    { day: '2026-11-28', values: { weight: 74 }, source: 'manual', time: '08:05' },
+    { day: '2026-11-29', values: { weight: 73 }, isPartial: true },
+    { day: '2026-11-30', values: { weight: 72 }, time: '24:00' },
+  ];
+  const backup = await readStableBackup(JSON.stringify(makeBackup(state)));
+  assert.equal(backup.measurements[0].time, '08:05');
+  const restored = materialize(project(backup)).measurements;
+  assert.equal(restored[0].day, '2026-11-28');
+  assert.equal(restored[0].time, '08:05');
+  assert.equal(restored[0].source, 'manual');
+  assert.equal(Object.hasOwn(restored[1], 'time'), false);
+  assert.equal(Object.hasOwn(restored[2], 'time'), false);
+});
+
 test('staging records exclude secrets and photos and attach local thumbnails only to matching messages', () => {
   const state = emptyState();
   state.settings.apiKey = 'synthetic-secret';
