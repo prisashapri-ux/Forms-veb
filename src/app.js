@@ -1548,6 +1548,7 @@ function viewWorkout(id) {
       ${(() => { const mm = machineFor(e.name); if (!mm) return ''; const st = L.machineSettingsText(mm); return `<button class="my-machine" data-act="gym-open" data-id="${mm.id}">${mm.photo ? `<img src="${mm.photo}" alt="">` : icon.camera}<span class="grow"><b>${esc(mm.name)}</b>${st ? `<span class="m-levels">${esc(st)}</span>` : `<span class="m-hint">${esc(L.setupHint(mm).tip)} <u>Запиши свои уровни</u></span>`}</span>${icon.chev}</button>`; })()}
       ${sug ? `<div class="hint"><div class="grow">Сегодня: <b>${esc(sug.headline)}</b><br><span class="muted small">${esc(sug.reason)}</span></div><button class="btn small secondary" data-act="apply-sug" data-e="${ei}">Подставить</button></div>` : ''}
       <div class="sets ${isCardio ? 'cardio' : ''}"><div class="set-row head"><span>№</span><span>${isCardio ? 'мин' : 'кг'}</span><span>${isCardio ? 'км' : timed ? 'сек' : 'повт'}</span>${isCardio ? '<span>уровень</span>' : ''}<span></span><span></span></div>${rows}</div>
+      ${ui.removedSet?.exercise === e ? `<button class="btn secondary block" data-act="restore-set" data-e="${ei}">Вернуть удалённый подход</button>` : ''}
       ${isCardio ? `<div class="cardio-btns"><button class="btn ghost" data-act="add-set" data-e="${ei}">${icon.plus} Подход</button>
         <button class="btn ghost" data-act="cardio-photo" data-e="${ei}" ${cardioBusy === `${w.id}:${ei}` ? 'disabled' : ''}>${icon.camera} ${cardioBusy === `${w.id}:${ei}` ? 'Читаю табло…' : 'Фото табло'}</button></div>`
         : `<button class="btn ghost block" style="margin-top:6px;min-height:40px" data-act="add-set" data-e="${ei}">${icon.plus} Подход</button>`}
@@ -1863,12 +1864,35 @@ function beep() {
     o.start(); o.stop(audioCtx.currentTime + 0.35);
   } catch { /* ignore */ }
 }
+const restControls = `
+    <button data-act="timer-add" data-v="-15" aria-label="Вычесть 15 секунд">−15</button>
+    <button data-act="timer-add" data-v="15" aria-label="Добавить 15 секунд">+15</button>
+    <button data-act="timer-pause" aria-label="Пауза">${icon.pause}</button>`;
+const stopRest = `<button data-act="timer-stop" aria-label="Остановить таймер">${icon.x}</button>`;
+
+function openRestTimer() {
+  if (!ui.timer) return;
+  const workout = state.workouts.find((w) => w.id === ui.timer.workoutId);
+  const exercise = workout?.exercises.find((e) => e.sets.includes(ui.timer.set));
+  openSheet({
+    title: 'Таймер отдыха', left: 'Закрыть', onOpen: drawTimer,
+    body: `<div id="rest-timer-detail" class="rest-timer-detail">
+      ${exercise ? `<p class="muted">${esc(exercise.name)}</p>` : ''}
+      <div class="time" role="timer"></div><div class="grow" role="status"></div>
+      <div class="rest-timer-controls">${restControls}${stopRest}</div>
+      <button class="btn secondary" data-act="timer-restart">Начать заново</button>
+    </div>`,
+  });
+}
+
 function drawTimer() {
   const el = $('#timer');
+  const detail = $('#rest-timer-detail');
   if (!ui.timer) {
     el.hidden = true;
     document.body.classList.remove('rest-active');
     clearInterval(timerTick);
+    if (detail) closeSheet();
     return;
   }
   const left = Math.ceil(restTimeLeft(ui.timer) / 1000);
@@ -1884,22 +1908,22 @@ function drawTimer() {
   el.hidden = false;
   document.body.classList.add('rest-active');
   el.classList.toggle('over', left <= 0);
-  if (!el.firstChild) el.innerHTML = `<div class="inner"><span class="time" role="timer"></span><span class="grow" role="status"></span>
-    <button data-act="timer-add" data-v="-15" aria-label="Вычесть 15 секунд">−15</button>
-    <button data-act="timer-add" data-v="15" aria-label="Добавить 15 секунд">+15</button>
-    <button data-act="timer-pause" aria-label="Пауза">${icon.pause}</button>
-    <button data-act="timer-stop" aria-label="Остановить таймер" title="Сбросить таймер">${icon.x}</button></div>`;
+  if (!el.firstChild) el.innerHTML = `<div class="inner">
+    <button class="timer-open" data-act="timer-open" aria-label="Открыть таймер отдыха" aria-haspopup="dialog"><span class="time" role="timer"></span></button>
+    <span class="grow" role="status"></span>${restControls}${stopRest}</div>`;
   const time = `${left < 0 ? '+' : ''}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`;
   const status = paused ? 'На паузе' : left > 0 ? 'Отдых' : 'Пора на подход';
-  const toggle = $('[data-act="timer-pause"]', el);
   const toggleLabel = paused ? 'Продолжить отдых' : 'Пауза';
-  if (toggle.getAttribute('aria-label') !== toggleLabel) {
-    toggle.setAttribute('aria-label', toggleLabel);
-    toggle.innerHTML = paused ? icon.play : icon.pause;
+  for (const view of detail ? [el, detail] : [el]) {
+    const toggle = $('[data-act="timer-pause"]', view);
+    if (toggle.getAttribute('aria-label') !== toggleLabel) {
+      toggle.setAttribute('aria-label', toggleLabel);
+      toggle.innerHTML = paused ? icon.play : icon.pause;
+    }
+    toggle.disabled = left <= 0 && !paused;
+    if ($('.time', view).textContent !== time) $('.time', view).textContent = time;
+    if ($('.grow', view).textContent !== status) $('.grow', view).textContent = status;
   }
-  toggle.disabled = left <= 0 && !paused;
-  if ($('.time', el).textContent !== time) $('.time', el).textContent = time;
-  if ($('.grow', el).textContent !== status) $('.grow', el).textContent = status;
 }
 
 // ───────── Экран блокировки ─────────
@@ -3675,7 +3699,26 @@ document.addEventListener('click', (ev) => {
     case 'lock-on': lockStart(w); break;
     case 'lock-off': lockStop(); render(); toast('Экран блокировки выключен'); break;
     case 'cardio-photo': cardioPhoto(w, +el.dataset.e); break;
-    case 'del-set': E.sets.splice(+el.dataset.s, 1); save(); render(); break;
+    case 'del-set': {
+      if (!S) break;
+      const index = +el.dataset.s;
+      E.sets.splice(index, 1);
+      ui.removedSet = { exercise: E, index, set: S };
+      if (ui.timer?.set === S) { ui.timer = null; drawTimer(); }
+      save(); render(); lockUpdate();
+      $(`[data-act="restore-set"][data-e="${el.dataset.e}"]`)?.focus();
+      break;
+    }
+    case 'restore-set': {
+      const removed = ui.removedSet;
+      if (!removed || removed.exercise !== E) break;
+      const index = Math.min(removed.index, E.sets.length);
+      E.sets.splice(index, 0, removed.set);
+      ui.removedSet = null;
+      save(); render(); lockUpdate();
+      $(`[data-act="toggle-done"][data-e="${el.dataset.e}"][data-s="${index}"]`)?.focus();
+      break;
+    }
     case 'add-set': { const last = E.sets.at(-1); E.sets.push(last ? { ...last, isWarmup: false, isDone: false } : { weight: 0, reps: 0, isWarmup: false, isDone: false }); save(); render(); break; }
     case 'finish': finishWorkout(w); break;
     case 'w-start': {
@@ -3695,6 +3738,14 @@ document.addEventListener('click', (ev) => {
         save(); go('diary');
       });
       break;
+    case 'timer-open': openRestTimer(); break;
+    case 'timer-restart': {
+      const timer = ui.timer;
+      if (!timer) break;
+      startTimer(timer.total, timer.workoutId, timer.set);
+      lockUpdate();
+      break;
+    }
     case 'timer-add': {
       if (!ui.timer) break;
       const adjustment = +el.dataset.v * 1000;

@@ -305,7 +305,13 @@ main.view {
 .timer .time { font: 700 26px var(--font-rounded); font-variant-numeric: tabular-nums; min-width: 66px; color: var(--orange); }
 .timer .grow { flex: 1; font-size: 15px; color: var(--muted); }
 .timer button { border: 0; border-radius: 999px; background: var(--fill); color: var(--fg); padding: 7px 11px; font-weight: 600; font-size: 15px; }
+.timer .timer-open { flex-shrink: 0; min-width: 44px; background: transparent; padding: 0; }
 .timer.over .time { color: var(--green); }
+.rest-timer-detail { display: grid; gap: 12px; text-align: center; padding: 16px 0; }
+.rest-timer-detail p { margin: 0; }
+.rest-timer-detail .time { font: 700 clamp(60px, 20vw, 112px) / 1 var(--font-rounded); font-variant-numeric: tabular-nums; }
+.rest-timer-controls { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.rest-timer-controls button { min-width: 44px; min-height: 44px; border: 0; border-radius: 999px; padding: 8px 12px; background: var(--fill); color: var(--fg); }
 
 /* Аналитика */
 .kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0; }
