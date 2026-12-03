@@ -1,6 +1,7 @@
 // Разбор PDF-отчёта InBody из DDX Fitness. Порт Forma/Import/InBodyParser.swift.
 // Порядок текста в отчёте перемешан, поэтому слова собираются во «фразы» с координатами,
 // а значения ищутся рядом с подписями: в той же строке и в той же колонке.
+import { isCalendarDay } from './logic.js';
 
 export const METRICS = [
   'weight', 'muscleMass', 'fatPercent', 'fatMass', 'water', 'protein',
@@ -31,10 +32,9 @@ function allNumbers(s) {
 export function parseDay(s) {
   const m = String(s).match(/^(\d{2})\.(\d{2})\.(\d{2}|\d{4})$/);
   if (!m) return null;
-  const year = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3]);
-  const month = Number(m[2]), day = Number(m[1]);
-  if (month < 1 || month > 12 || day < 1 || day > 31) return null;
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  const year = m[3].length === 2 ? `20${m[3]}` : m[3];
+  const day = `${year}-${m[2]}-${m[1]}`;
+  return isCalendarDay(day) ? day : null;
 }
 
 /**
@@ -101,9 +101,9 @@ export function parsePhrases(phrases, pageWidth) {
   const column = (p) => (p.midX < pageWidth / 2 ? 0 : 1);
   const sameRow = (a, b) => Math.abs(a.midY - b.midY) < Math.max(3, Math.min(a.height, b.height) * 0.35);
 
-  const dateText = firstMatch(/Дата\s*(\d{2}\.\d{2}\.\d{2,4})/, texts);
+  const dateText = firstMatch(/Дата\s*(\d{2}\.\d{2}\.(?:\d{4}|\d{2}))(?!\d)/, texts);
   const date = dateText && parseDay(dateText);
-  if (!date) throw new InBodyError('Похоже, это не отчёт InBody: не нашлись дата и основные показатели.');
+  if (!date) throw new InBodyError('В отчёте InBody нет корректной даты замера.');
 
   const report = {
     date, age: null, heightCm: null, values: {}, ranges: {},
@@ -197,8 +197,9 @@ export function parsePhrases(phrases, pageWidth) {
   report.segmentMuscle = segments(phrases, 'Содержание мышц', column);
   report.segmentFat = segments(phrases, 'Содержание жира', column);
 
-  if (report.values.weight == null) throw new InBodyError('Похоже, это не отчёт InBody: не нашлись дата и основные показатели.');
-  return sanitize(report);
+  sanitize(report);
+  if (report.values.weight == null) throw new InBodyError('В отчёте InBody нет допустимого значения веса (20–350 кг).');
+  return report;
 }
 
 // Подписи «Левая рука» и т.п. в отчёте нарисованы картинкой,

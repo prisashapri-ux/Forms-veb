@@ -80,6 +80,11 @@ export function plural(n, one, few, many) {
 // ───────── Даты (день хранится строкой YYYY-MM-DD в местном времени) ─────────
 
 export const DAY_MS = 86_400_000;
+export function isCalendarDay(key) {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key) || key.startsWith('0000-')) return false;
+  const date = new Date(`${key}T00:00:00Z`);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === key;
+}
 export function dayKey(d = new Date()) {
   const x = d instanceof Date ? d : new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;

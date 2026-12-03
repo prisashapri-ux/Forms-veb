@@ -2,7 +2,29 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import * as pdfjs from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { parsePdf } from '../src/parser.js';
+import { InBodyError, parseDay, parsePdf, parsePhrases } from '../src/parser.js';
+
+function reportPhrases(date, weight) {
+  const phrase = (text, minX, midY) => ({ text, minX, maxX: minX + 50, midX: minX + 25, midY, height: 10 });
+  return [phrase(`Дата ${date}`, 20, 30), ...(weight == null ? [] : [phrase('Вес', 20, 60), phrase(weight, 200, 60)]),
+    phrase('Мышцы', 20, 90), phrase('34,8', 200, 90)];
+}
+
+test('отчёт без допустимого веса отклоняется до предпросмотра', () => {
+  for (const weight of ['999', '19,9', null]) {
+    assert.throws(() => parsePhrases(reportPhrases('28.11.2026', weight), 600), (error) => error instanceof InBodyError && /вес/i.test(error.message));
+  }
+  assert.equal(parsePhrases(reportPhrases('28.11.2026', '350'), 600).values.weight, 350);
+});
+
+test('даты в заголовке отчёта требуют настоящего календарного дня', () => {
+  for (const day of ['31.11.2026', '29.02.26', '29.02.2100', '00.12.26']) {
+    assert.equal(parseDay(day), null, day);
+    assert.throws(() => parsePhrases(reportPhrases(day, '74,2'), 600), InBodyError);
+  }
+  assert.equal(parseDay('29.02.2000'), '2000-02-29');
+  assert.equal(parsePhrases(reportPhrases('29.02.24', '74,2'), 600).date, '2024-02-29');
+});
 
 // Пример отчёта с личными данными лежит только в приватном репозитории приложения.
 const sample = new URL('../../FormaTests/sample_inbody.pdf', import.meta.url);
