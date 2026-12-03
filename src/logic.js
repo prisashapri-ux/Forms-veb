@@ -114,24 +114,46 @@ export function uid() {
 
 // ───────── Тренировки ─────────
 
+const CARDIO_NAMES = new Set(DEFAULT_EXERCISES.filter(([, g]) => g === 'cardio').map(([n]) => n));
+const entryGroup = (entry, group) => group ?? (CARDIO_NAMES.has(entry.name) ? 'cardio' : undefined);
+
+export function validSet(s, group) {
+  const weight = s.weight ?? 0;
+  if (!finite(weight, 0, 1000)) return false;
+  if (group === 'cardio') {
+    const distance = s.reps ?? 0;
+    return finite(distance, 0, 1000) && (weight > 0 || distance > 0);
+  }
+  return Number.isInteger(s.reps) && s.reps > 0 && s.reps <= 1000;
+}
+
 // Старые записи без флага isDone считаем выполненными, явное false — нет.
-export const workingSets = (entry) => entry.sets.filter((s) => s.isDone !== false && !s.isWarmup && (s.reps > 0 || (s.level > 0 && s.weight > 0)));
+export function workingSets(entry, group = entryGroup(entry)) {
+  return entry.sets.filter((s) => s.isDone !== false && !s.isWarmup &&
+    (validSet(s, group) || (group == null && s.level > 0 && validSet(s, 'cardio'))));
+}
+
+export const isActiveWorkout = (w) => !!(w.startedAt && !w.finishedAt && !w.planned);
+const workoutGroup = (w, entry, groupOf) => w.programID?.startsWith?.('home:') ? 'home' : entryGroup(entry, groupOf?.(entry.name));
+export function isCompletedWorkout(w, groupOf) {
+  return !w.planned && !isActiveWorkout(w) && !!w.exercises?.some((e) =>
+    e.sets.some((s) => s.isDone !== false && validSet(s, workoutGroup(w, e, groupOf))));
+}
 export const e1rm = (s) => (s.reps <= 0 ? 0 : s.reps === 1 ? s.weight : s.weight * (1 + s.reps / 30));
 export const entryVolume = (entry) => workingSets(entry).reduce((a, s) => a + s.weight * s.reps, 0);
 // У кардио в «весе» минуты, а в «повторах» километры: в тоннаж они не идут.
-const CARDIO_NAMES = new Set(DEFAULT_EXERCISES.filter(([, g]) => g === 'cardio').map(([n]) => n));
 // groupOf (необязательно) узнаёт кардио среди своих упражнений, например тренажёров из «Моего зала».
 export const workoutVolume = (w, groupOf) => w.exercises.reduce((a, e) => a + (CARDIO_NAMES.has(e.name) || groupOf?.(e.name) === 'cardio' ? 0 : entryVolume(e)), 0);
-export const workoutSetCount = (w) => w.exercises.reduce((a, e) => a + workingSets(e).length, 0);
+export const workoutSetCount = (w, groupOf) => w.exercises.reduce((a, e) => a + workingSets(e, workoutGroup(w, e, groupOf)).length, 0);
 export const bestE1rm = (entry) => Math.max(0, ...workingSets(entry).map(e1rm));
 
 /** Прошлое выполнение упражнения до даты `before` (исключая тренировку exceptId). */
-export function previousEntry(workouts, name, before, exceptId) {
+export function previousEntry(workouts, name, before, exceptId, groupOf) {
   let best = null;
   for (const w of workouts) {
-    if (w.planned || w.id === exceptId || (before && w.date >= before)) continue;
+    if (!isCompletedWorkout(w, groupOf) || w.id === exceptId || (before && w.date >= before)) continue;
     const e = w.exercises.find((x) => x.name === name);
-    if (!e || !workingSets(e).length) continue;
+    if (!e || !workingSets(e, workoutGroup(w, e, groupOf)).length) continue;
     if (!best || w.date > best.w.date) best = { w, e };
   }
   return best;
@@ -223,8 +245,8 @@ export const PROGRAMS = [
 
 export const programById = (id) => PROGRAMS.find((p) => p.id === id) || null;
 
-export function nextDay(program, workouts) {
-  const last = workouts.filter((w) => !w.planned && w.programID === program.id && w.programDay != null)
+export function nextDay(program, workouts, groupOf) {
+  const last = workouts.filter((w) => w.programID === program.id && w.programDay != null && isCompletedWorkout(w, groupOf))
     .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   return last ? (last.programDay + 1) % program.days.length : 0;
 }
@@ -241,7 +263,7 @@ export function workoutFromProgram(program, dayIndex, workouts, groupOf, now = n
   const day = program.days[dayIndex];
   const date = now.toISOString();
   const exercises = day.items.map((item) => {
-    const prev = previousEntry(workouts, item.exercise, date);
+    const prev = previousEntry(workouts, item.exercise, date, undefined, groupOf);
     let plan = prev ? suggest(prev.e.sets, item.exercise, groupOf(item.exercise), item.reps)?.sets || [] : [];
     const working = plan.filter((p) => !p.isWarmup);
     if (!working.length) {
@@ -298,9 +320,9 @@ export function nutritionTargets(latest, weight, goalId) {
 const MAJOR = ['chest', 'back', 'legs', 'shoulders'];
 
 export function sessionsFrom(workouts, groupOf) {
-  return workouts.filter((w) => !w.planned).map((w) => ({
+  return workouts.filter((w) => isCompletedWorkout(w, groupOf)).map((w) => ({
     date: toDate(w.date),
-    exercises: w.exercises.map((e) => ({ name: e.name, group: groupOf(e.name), sets: workingSets(e).map((s) => (s.level ? { weight: s.weight, reps: s.reps, level: s.level } : { weight: s.weight, reps: s.reps })) })),
+    exercises: w.exercises.map((e) => ({ name: e.name, group: groupOf(e.name), sets: workingSets(e, workoutGroup(w, e, groupOf)).map((s) => (s.level ? { weight: s.weight, reps: s.reps, level: s.level } : { weight: s.weight, reps: s.reps })) })),
   })).map((s) => ({ ...s, exercises: s.exercises.filter((e) => e.sets.length) })).filter((s) => s.exercises.length).sort((a, b) => a.date - b.date);
 }
 
@@ -707,13 +729,15 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
   for (const w of f.workouts) {
     const d = new Date(w.date);
     if (Number.isNaN(+d)) continue;
+    const timed = typeof w.programID === 'string' && w.programID.startsWith('home:');
     const exercises = [...(w.exercises || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).filter((e) => e.exerciseName).map((e) => {
       if (!byName.has(e.exerciseName)) {
         const ex = { name: e.exerciseName, group: GROUPS[e.group] ? e.group : 'other', isCustom: true, note: '' };
         byName.set(ex.name, ex); state.exercises.push(ex);
       }
+      const cardio = !timed && byName.get(e.exerciseName).group === 'cardio';
       return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => ({
-        weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: Number.isInteger(s.reps) && s.reps >= 0 && s.reps <= 1000 ? s.reps : 0,
+        weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: finite(s.reps, 0, 1000) && (cardio || Number.isInteger(s.reps)) ? s.reps : 0,
         ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}),
         ...(Number.isInteger(s.count) && s.count > 0 && s.count <= 1000 ? { count: s.count } : {}), isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) };
     });

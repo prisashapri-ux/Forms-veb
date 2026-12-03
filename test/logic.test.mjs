@@ -107,6 +107,7 @@ test('программа подставляет веса с прибавкой',
   assert.deepEqual(w.exercises[0].sets.map((s) => s.weight), [82.5, 82.5, 82.5]);
   assert.deepEqual(w.exercises[0].sets.map((s) => s.reps), [6, 6, 6]);
   assert.deepEqual(w.exercises[1].sets.map((s) => s.reps), [8, 8, 8]);
+  for (const e of w.exercises) for (const s of e.sets) s.isDone = true;
   assert.equal(L.nextDay(p, [w]), 1);
 });
 

@@ -1,0 +1,58 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import * as L from '../src/logic.js';
+import { materialize, project } from '../src/sync.js';
+
+const date = '2026-11-28T12:00:00.000Z';
+const strength = { name: 'Отжимания', sets: [{ weight: 0, reps: 8, isDone: true }] };
+const cardio = { name: 'Кардио-тренажёр', sets: [
+  { weight: 8, reps: 0, isDone: true },
+  { weight: 6.5, reps: 1.25, isDone: true },
+  { weight: 0, reps: 0, level: 5, isDone: true },
+  { weight: 5, reps: 2.5, isDone: false },
+] };
+const groupOf = (name) => name === cardio.name ? 'cardio' : 'chest';
+
+test('завершением считаются валидные записи, включая старый дневник без отметки времени', () => {
+  const workout = { date, exercises: [strength] };
+  assert.equal(L.isCompletedWorkout(workout, groupOf), true);
+  assert.equal(L.isCompletedWorkout({ ...workout, startedAt: date }, groupOf), false);
+  assert.equal(L.isCompletedWorkout({ ...workout, planned: true }, groupOf), false);
+  assert.equal(L.isCompletedWorkout({ ...workout, finishedAt: date, exercises: [] }, groupOf), false);
+  assert.equal(L.isCompletedWorkout({ ...workout, finishedAt: date, exercises: [{ name: strength.name, sets: [{ weight: 15, reps: 0, isDone: true }] }] }, groupOf), false);
+  assert.equal(L.isCompletedWorkout({ ...workout, finishedAt: date, exercises: [{ name: strength.name, sets: [{ weight: 0, reps: 6, isWarmup: true, isDone: true }] }] }, groupOf), true);
+});
+
+test('рабочие подходы различают минуты и дробные километры кардио и целые повторы', () => {
+  assert.deepEqual(L.workingSets(cardio, 'cardio'), cardio.sets.slice(0, 2));
+  assert.deepEqual(L.workingSets({ name: 'Эллипс', sets: cardio.sets }), cardio.sets.slice(0, 2));
+  assert.deepEqual(L.workingSets({ ...strength, sets: [{ weight: 15, reps: 2.5, isDone: true }] }, 'chest'), []);
+  assert.deepEqual(L.workingSets(strength, 'chest'), strength.sets);
+});
+
+test('дробная дистанция своего кардиотренажёра переживает копию и проекцию синхронизации', () => {
+  const state = L.emptyState();
+  state.exercises.push({ name: cardio.name, group: 'cardio', isCustom: true });
+  state.workouts.push({ id: 'cardio', date, finishedAt: date, title: 'Кардио', exercises: [cardio, strength] });
+  const backup = L.readBackup(JSON.stringify(L.makeBackup(state)));
+  const synchronized = materialize(project(state));
+  for (const restored of [backup, synchronized]) {
+    assert.deepEqual(restored.workouts[0].exercises[0].sets.map(({ reps }) => reps), [0, 1.25, 0, 2.5]);
+    assert.equal(L.workoutSetCount(restored.workouts[0], groupOf), 3);
+  }
+});
+
+test('сводка исключает активные и пустые записи, сохраняя минуты кардио', () => {
+  const complete = { date, finishedAt: date, exercises: [cardio] };
+  const sessions = L.sessionsFrom([complete, { date, exercises: [] }, { date, startedAt: date, exercises: [strength] }], groupOf);
+  assert.equal(sessions.length, 1);
+  assert.deepEqual(sessions[0].exercises[0].sets.map(({ weight, reps }) => [weight, reps]), [[8, 0], [6.5, 1.25]]);
+});
+
+test('следующий день программы наступает после выполнения, а не после пустой записи', () => {
+  const program = { id: 'p', days: [{}, {}] };
+  const workout = { date, programID: 'p', programDay: 0, exercises: [strength] };
+  assert.equal(L.nextDay(program, [{ ...workout, startedAt: date }], groupOf), 0);
+  assert.equal(L.nextDay(program, [{ ...workout, finishedAt: date, exercises: [] }], groupOf), 0);
+  assert.equal(L.nextDay(program, [workout], groupOf), 1);
+});
