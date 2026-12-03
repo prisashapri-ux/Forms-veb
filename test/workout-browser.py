@@ -192,6 +192,32 @@ class Workouts(unittest.TestCase):
         self.go('build-gym')
         expect(title).to_have_value('')
 
+    def test_rest_signal_respects_silent_and_vibrate_modes(self):
+        active = workout('active', 'Синтетика', [exercise('Отжимания', 0, 8)], startedAt=PAST)
+        self.seed([active], 'settings')
+        self.page.evaluate('''() => {
+          window.vibrationCount = 0;
+          window.toneCount = 0;
+          Object.defineProperty(navigator, 'vibrate', {configurable:true, value:() => ++window.vibrationCount});
+          const proto = window.AudioContext.prototype;
+          const oscillator = proto.createOscillator;
+          proto.createOscillator = function() { window.toneCount++; return oscillator.call(this); };
+        }''')
+        self.page.clock.install()
+        for mode, expected in [('silent', 0), ('vibrate', 1)]:
+            self.go('w-active')
+            self.go('settings')
+            self.page.get_by_role('combobox', name='Сигнал окончания отдыха').select_option(mode)
+            self.page.get_by_role('button', name='60 с', exact=True).click()
+            self.go('w-active')
+            done = self.page.get_by_role('button',name='Подход выполнен').first
+            if done.get_attribute('aria-pressed') == 'true':
+                done.click()
+            done.click()
+            self.page.clock.fast_forward(61000)
+            expect(self.page.locator('#timer .grow')).to_have_text('Пора на подход')
+            self.assertEqual(self.page.evaluate('() => [window.vibrationCount, window.toneCount]'), [expected, 0])
+
     def test_rest_timer_pauses_and_resets(self):
         self.seed([workout('active', 'Синтетический отдых', [exercise('Отжимания', 0, 8)], startedAt=PAST)], 'w-active')
         self.page.get_by_role('button', name='Подход выполнен').click()

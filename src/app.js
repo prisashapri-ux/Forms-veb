@@ -1842,10 +1842,15 @@ function exerciseMenu(ei) {
 // ───────── Таймер отдыха ─────────
 let timerTick = null;
 let audioCtx = null;
+const restSignal = () => L.validRestSignal(state.settings.restSignal) ? state.settings.restSignal : 'both';
+const useRestSound = () => ['both', 'sound'].includes(restSignal());
+const useRestVibration = () => ['both', 'vibrate'].includes(restSignal());
 const restTimeLeft = (timer) => timer.pausedLeft ?? (timer.endsAt - Date.now());
 function startTimer(seconds, workoutId, set) {
   ui.timer = { workoutId, set, endsAt: Date.now() + seconds * 1000, notified: false, total: seconds };
-  try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* без звука */ }
+  if (useRestSound()) {
+    try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* без звука */ }
+  }
   clearInterval(timerTick);
   timerTick = setInterval(drawTimer, 250);
   drawTimer();
@@ -1868,7 +1873,12 @@ function drawTimer() {
   }
   const left = Math.ceil(restTimeLeft(ui.timer) / 1000);
   const paused = ui.timer.pausedLeft != null;
-  if (left <= 0 && !ui.timer.notified) { ui.timer.notified = true; beep(); navigator.vibrate?.([200, 100, 200]); lockUpdate(); }
+  if (left <= 0 && !ui.timer.notified) {
+    ui.timer.notified = true;
+    if (useRestSound()) beep();
+    if (useRestVibration()) navigator.vibrate?.([200, 100, 200]);
+    lockUpdate();
+  }
   if (left < -60) { ui.timer = null; drawTimer(); return; }
   const a = Math.abs(left);
   el.hidden = false;
@@ -3283,6 +3293,11 @@ document.addEventListener('submit', (ev) => {
 });
 
 document.addEventListener('change', ({ target }) => {
+  if (target.id === 'rest-signal' && L.validRestSignal(target.value)) {
+    state.settings.restSignal = target.value;
+    save();
+    return;
+  }
   if (target.id === 'food-meal') ui.foodMeal = target.value;
   if (target.id === 'food-day') { ui.foodDay = target.value; render(); $('#food-day')?.focus({ preventScroll: true }); }
   if (target.id === 'w-date') {
@@ -3307,6 +3322,12 @@ async function appUpdate() {
 function viewSettings() {
   const standalone = matchMedia('(display-mode: standalone)').matches || navigator.standalone;
   const counts = `${state.measurements.length} ${plural(state.measurements.length, 'замер', 'замера', 'замеров')}, ${state.workouts.length} ${plural(state.workouts.length, 'тренировка', 'тренировки', 'тренировок')}, ${state.food.length} ${plural(state.food.length, 'запись', 'записи', 'записей')} еды`;
+  const sound = !!(window.AudioContext || window.webkitAudioContext);
+  const vibration = typeof navigator.vibrate === 'function';
+  const signals = [['silent', 'Без сигнала', true], ['sound', 'Только звук', sound],
+    ['vibrate', 'Только вибрация', vibration], ['both', 'Звук и вибрация', sound && vibration]].filter(([, , available]) => available);
+  const signal = signals.some(([mode]) => mode === restSignal()) ? restSignal()
+    : restSignal() === 'both' && sound ? 'sound' : restSignal() === 'both' && vibration ? 'vibrate' : 'silent';
   return {
     title: 'Настройки', top: topBack('#profile', 'Настройки'),
     html: `${standalone ? '' : `<section class="card"><h2>Поставить на экран «Домой»</h2><ol class="steps"><li>Открой эту страницу в Safari.</li><li>Нажми «Поделиться» внизу экрана.</li><li>Выбери «На экран „Домой“» и нажми «Добавить».</li></ol><p class="small muted" style="margin:10px 0 0">Ярлык открывает «Форму» как приложение. После первой загрузки основные экраны доступны офлайн.</p></section>`}
@@ -3325,6 +3346,9 @@ function viewSettings() {
         <p class="small muted" style="margin:0">Запросы в DeepSeek отключены. История разговоров остаётся доступной.</p>
         ${AI.hasLegacyKey() ? '<button class="btn danger" data-act="ai-forget">Удалить прежний ключ с устройства</button>' : ''}</section>
       <section class="card stack"><h2>Таймер отдыха</h2><div class="seg">${[60, 90, 120, 180].map((s) => `<button class="${state.settings.restSeconds === s ? 'on' : ''}" data-act="rest" data-s="${s}">${s < 120 ? `${s} с` : `${s / 60} мин`}</button>`).join('')}</div>
+        <div class="field"><label for="rest-signal">Сигнал окончания отдыха</label><select id="rest-signal">
+        ${signals.map(([mode, label]) => `<option value="${mode}"${mode === signal ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+        ${!sound || !vibration ? `<p class="small muted">Этот браузер не поддерживает ${!sound && !vibration ? 'звук и вибрацию' : !sound ? 'звук' : 'вибрацию'} для таймера.</p>` : ''}
         <p class="small muted" style="margin:0">Запускается, когда отмечаешь подход выполненным.</p></section>
 ${!cloudConfig ? `      <section class="card stack"><h2>Данные</h2>${state.demo ? '<button class="btn secondary" data-act="clear-demo">Удалить примерные данные</button>' : '<button class="btn ghost" data-act="load-demo">Показать примерные данные</button>'}
         <button class="btn danger" data-act="erase">Стереть всё</button></section>
@@ -3475,7 +3499,7 @@ function previewCloudImport(source) {
 
 function clearDemo(rerender = true) {
   const keep = { theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
-    favorites: L.cleanFavorites(state.settings.favorites), activeProgram: rerender ? null : state.settings.activeProgram };
+    restSignal: restSignal(), favorites: L.cleanFavorites(state.settings.favorites), activeProgram: rerender ? null : state.settings.activeProgram };
   state = { ...L.emptyState(), aiChats: state.aiChats, machines: state.machines, workoutDrafts: state.workoutDrafts };
   state.settings = { ...state.settings, ...keep };
   save();
@@ -3548,7 +3572,7 @@ document.addEventListener('click', (ev) => {
         const demoNames = new Set(demo.exercises.map((exercise) => exercise.name.toLocaleLowerCase('ru')));
         demo.exercises.push(...gymExercises.filter((exercise) => !demoNames.has(exercise.name.toLocaleLowerCase('ru'))));
         state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
-          favorites: L.cleanFavorites(state.settings.favorites) }, aiChats: state.aiChats, machines: state.machines, workoutDrafts: state.workoutDrafts };
+          restSignal: restSignal(), favorites: L.cleanFavorites(state.settings.favorites) }, aiChats: state.aiChats, machines: state.machines, workoutDrafts: state.workoutDrafts };
       } save(); render(true); break;
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
     case 'erase': if (cloudConfig) break; confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;

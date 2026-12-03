@@ -70,3 +70,12 @@ test('силовой шаблон не подставляет секунды и�
   const result = L.workoutFromProgram(program, 0, [home], () => 'chest', new Date('2026-01-16T12:00:00.000Z'));
   assert.deepEqual(result.exercises[0].sets, [{ weight: 0, reps: 8, isWarmup: false, isDone: false }]);
 });
+
+test('режим сигнала отдыха переносится в копию и в настройки синхронизации', () => {
+  const state = L.emptyState();
+  state.settings.restSignal = 'silent';
+  const restored = L.readBackup(L.makeBackup(state));
+  assert.equal(restored.settings.restSignal, 'silent');
+  assert.equal(materialize(project(restored)).settings.restSignal, 'silent');
+  assert.equal(L.readBackup({ workouts: [], measurements: [] }).settings.restSignal, 'both');
+});

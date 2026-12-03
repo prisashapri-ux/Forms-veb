@@ -484,6 +484,8 @@ export function cleanFavorites(value) {
     /^(?:program|home|template|exercise|machine):\S[^\r\n]*$/u.test(key)))].slice(0, 300);
 }
 
+export const validRestSignal = (mode) => ['both', 'sound', 'vibrate', 'silent'].includes(mode);
+
 export function emptyState() {
   return {
     measurements: [],
@@ -493,7 +495,7 @@ export function emptyState() {
     templates: [],
     machines: [],
     aiChats: [],
-    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, favorites: [] },
+    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, restSignal: 'both', favorites: [] },
   };
 }
 
@@ -726,6 +728,7 @@ const finite = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >
 function backupSettings(s = {}) {
   const out = {};
   if (Array.isArray(s.favorites)) out.favorites = cleanFavorites(s.favorites);
+  if (validRestSignal(s.restSignal)) out.restSignal = s.restSignal;
   if (validTheme(s.theme)) out.theme = s.theme;
   if (s.activeProgram === null || typeof s.activeProgram === 'string') out.activeProgram = s.activeProgram;
   if (s.nutritionGoal === null || Object.prototype.hasOwnProperty.call(GOALS, s.nutritionGoal)) out.nutritionGoal = s.nutritionGoal;
