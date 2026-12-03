@@ -134,6 +134,17 @@ try {
   await go('food-history');
   await page.getByText('Синтетическая овсянка').waitFor();
   assert.match(await page.locator('.food-journal').innerText(), /Завтрак.*Ж 0 г · У 44 г/s);
+  assert.equal(await page.locator('.food-macros .premium-meter-track').count(), 0);
+  const historicalDay = await page.getByLabel('День').inputValue();
+  await page.getByRole('button', { name: 'Изменить продукт: Синтетическая овсянка' }).click();
+  const foodEditor = page.getByRole('dialog', { name: 'Изменить продукт' });
+  assert.equal(await foodEditor.getByLabel('Жиры, г').inputValue(), '0');
+  await foodEditor.getByLabel('Углеводы, г').fill('');
+  await foodEditor.getByRole('button', { name: 'Сохранить' }).click();
+  await foodEditor.waitFor({ state: 'hidden' });
+  assert.equal(await page.getByLabel('День').inputValue(), historicalDay);
+  assert.match(await page.locator('.food-journal').innerText(), /Ж 0 г/);
+  assert.match(await page.locator('.food-macros').innerText(), /Углеводы\s+Нет данных/);
 
   await go('ai');
   await page.locator('[data-act="ai-history"]').click();

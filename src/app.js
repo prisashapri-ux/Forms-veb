@@ -272,10 +272,13 @@ function nutritionToday(items = state.food.filter((f) => dayKey(f.date) === dayK
   const goal = state.settings.nutritionGoal || L.defaultGoal(latest);
   const weight = [...state.measurements].reverse().find((m) => m.values.weight != null)?.values.weight;
   const targets = L.nutritionTargets(latest, weight, goal);
-  const { kcal, protein } = items.reduce((total, f) => ({
+  return { goal, targets, ...nutritionTotals(items) };
+}
+
+function nutritionTotals(items) {
+  return items.reduce((total, f) => ({
     kcal: total.kcal + f.kcal, protein: total.protein + f.protein,
   }), { kcal: 0, protein: 0 });
-  return { goal, targets, kcal, protein };
 }
 
 const preferredTheme = matchMedia('(prefers-color-scheme: dark)');
@@ -3110,8 +3113,8 @@ const FOOD_FIELDS = [
   ['fat', 'Жиры, г', 'fat', 1000], ['carbs', 'Углеводы, г', 'carbs', 1000],
 ];
 
-function foodSummary(entries) {
-  const { kcal, protein, targets } = nutritionToday(entries);
+function foodSummary(entries, targets) {
+  const { kcal, protein } = nutritionTotals(entries);
   const macro = (label, value, unit, target) => {
     const percentage = target > 0 ? Math.min(100, Math.round(value / target * 100)) : 0;
     return `<div class="food-macro"><dt>${label}</dt>
@@ -3123,13 +3126,13 @@ function foodSummary(entries) {
     return known.length ? macro(label, known.reduce((n, f) => n + f[key], 0), 'г')
       : `<div class="food-macro"><dt>${label}</dt><dd><small>${entries.length ? 'Нет данных' : '—'}</small></dd></div>`;
   };
-  const incomplete = entries.some((f) => !Number.isFinite(f.fat) || !Number.isFinite(f.carbs));
-  return `<dl class="food-macros">${macro('Калории', kcal, 'ккал', targets.kcal)}
-    ${macro('Белок', protein, 'г', targets.protein)}${optional('Жиры', 'fat')}${optional('Углеводы', 'carbs')}</dl>
+  const incomplete = ['fat', 'carbs'].some((key) => entries.some((f) => Number.isFinite(f[key])) && entries.some((f) => !Number.isFinite(f[key])));
+  return `<dl class="food-macros">${macro('Калории', kcal, 'ккал', targets?.kcal)}
+    ${macro('Белок', protein, 'г', targets?.protein)}${optional('Жиры', 'fat')}${optional('Углеводы', 'carbs')}</dl>
     ${incomplete ? '<p class="food-note">Жиры и углеводы подсчитаны по записям, где они указаны.</p>' : ''}`;
 }
 
-function foodEntries(entries, editable) {
+function foodEntries(entries) {
   if (!entries.length) return '<p class="food-note">Здесь появятся добавленные продукты.</p>';
   const meals = [['', 'Без категории'], ...Object.entries(L.MEALS)];
   return meals.map(([id, label]) => {
@@ -3139,9 +3142,22 @@ function foodEntries(entries, editable) {
       ${items.map((f) => `<div class="item"><span class="grow">
         <span class="title">${esc(f.title)}</span>
         <span class="sub tabular">${num(f.kcal, 0)} ккал · Б ${num(f.protein)} г${Number.isFinite(f.fat) ? ` · Ж ${num(f.fat)} г` : ''}${Number.isFinite(f.carbs) ? ` · У ${num(f.carbs)} г` : ''}</span></span>
-        ${editable ? `<button class="x-btn" data-act="del-food" data-id="${esc(f.id)}" aria-label="Удалить продукт: ${esc(f.title)}">${icon.x}</button>` : ''}</div>`).join('')}
+        <button class="x-btn" data-act="edit-food" data-id="${esc(f.id)}" aria-label="Изменить продукт: ${esc(f.title)}">${icon.edit}</button>
+        <button class="x-btn" data-act="del-food" data-id="${esc(f.id)}" aria-label="Удалить продукт: ${esc(f.title)}">${icon.x}</button></div>`).join('')}
       </div></div>`;
   }).join('');
+}
+
+function foodFields(entry, prefix, mealId, errorId) {
+  return `<div class="field"><label for="${mealId}">Приём пищи</label>
+    <select id="${mealId}" name="meal"><option value="">Без категории</option>${Object.entries(L.MEALS).map(([id, label]) =>
+      `<option value="${id}"${id === entry.meal ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
+    <div class="field"><label for="${prefix}-title">Название</label>
+      <input id="${prefix}-title" name="title" maxlength="80" value="${esc(entry.title)}" placeholder="Например, гречка с курицей"></div>
+    <div class="grid2">${FOOD_FIELDS.map(([id, label, key]) => `<div class="field"><label for="${prefix}-${id}">${label}</label>
+      <input id="${prefix}-${id}" name="${key}" inputmode="decimal" value="${esc(entry[key])}"
+        placeholder="${key === 'fat' || key === 'carbs' ? 'Не указано' : '0'}" aria-describedby="${errorId}"></div>`).join('')}</div>
+    <p class="form-error" id="${errorId}" role="status" hidden></p>`;
 }
 
 function viewFood(section) {
@@ -3150,9 +3166,8 @@ function viewFood(section) {
   const dates = [...new Set(state.food.map((f) => dayKey(f.date)).filter((d) => d < today))].sort().reverse();
   const selected = history ? (dates.includes(ui.foodDay) ? ui.foodDay : dates[0]) : today;
   const entries = state.food.filter((f) => dayKey(f.date) === selected).sort((a, b) => b.date.localeCompare(a.date));
-  const { goal, targets } = nutritionToday(entries);
   const nav = sectionNav('Дневник питания', FOOD_NAV, history ? 'food-history' : 'food');
-  const journal = `<section class="card food-journal"><h2>${history ? 'Приёмы пищи' : 'Записи за сегодня'}</h2>${foodEntries(entries, !history)}</section>`;
+  const journal = `<section class="card food-journal"><h2>${history ? 'Приёмы пищи' : 'Записи за сегодня'}</h2>${foodEntries(entries)}</section>`;
   const header = { title: history ? 'История питания' : 'Питание', top: topBack('#today', 'Питание') };
   if (history) return { ...header, html: `${nav}${dates.length ? `
     <section class="card stack"><div class="field"><label for="food-day">День</label>
@@ -3160,6 +3175,7 @@ function viewFood(section) {
       ${foodSummary(entries)}</section>${journal}`
     : '<section class="card empty"><h2>Истории питания пока нет</h2><p>Здесь будут видны записи за прошлые дни.</p><a class="btn secondary" href="#food">К записям за сегодня</a></section>'}` };
 
+  const { goal, targets } = nutritionToday(entries);
   const week = Array.from({ length: 7 }, (_, index) => {
     const date = new Date(); date.setDate(date.getDate() + index - 6);
     const key = dayKey(date);
@@ -3170,15 +3186,9 @@ function viewFood(section) {
     ...header,
     html: `${nav}${demoBanner()}
       <section class="card"><div class="food-heading"><h2>Итоги дня</h2><a class="text-btn" href="#profile-goal">Цель</a></div>
-        ${foodSummary(entries)}<p class="food-note">Цель «${goalTitle(goal)}» · ${esc(targets.basis)}</p></section>
+        ${foodSummary(entries, targets)}<p class="food-note">Текущая цель «${goalTitle(goal)}» · ${esc(targets.basis)}</p></section>
       <form class="card stack" id="food-form" novalidate><h2>Добавить продукт</h2>
-        <div class="field"><label for="food-meal">Приём пищи</label>
-          <select id="food-meal"><option value="">Без категории</option>${Object.entries(L.MEALS).map(([id, label]) =>
-            `<option value="${id}"${id === ui.foodMeal ? ' selected' : ''}>${label}</option>`).join('')}</select></div>
-        <div class="field"><label for="f-title">Название</label><input id="f-title" maxlength="80" placeholder="Например, гречка с курицей"></div>
-        <div class="grid2">${FOOD_FIELDS.map(([id, label]) => `<div class="field"><label for="f-${id}">${label}</label>
-          <input id="f-${id}" inputmode="decimal" placeholder="${id === 'fat' || id === 'carbs' ? 'Не указано' : '0'}" aria-describedby="food-error"></div>`).join('')}</div>
-        <p class="form-error" id="food-error" role="status" hidden></p>
+        ${foodFields({ meal: ui.foodMeal }, 'f', 'food-meal', 'food-error')}
         <button class="btn" type="submit" data-act="add-food">${icon.plus} Добавить</button>
         <details class="food-presets"><summary>Быстрое добавление</summary><div class="presets">${L.FOOD_PRESETS.map((f, i) =>
           `<button type="button" class="preset" data-act="preset" data-i="${i}"><b>${esc(f.title)}</b><span>${f.protein} г белка · ${f.kcal} ккал</span></button>`).join('')}</div></details>
@@ -3199,31 +3209,63 @@ function addFood(details, preset) {
   toast(`Добавлено: ${details.title}`);
 }
 
+function readFoodForm(form, original) {
+  const error = $('.form-error', form);
+  const entry = { title: form.elements.title.value.trim() || 'Еда', kcal: 0, protein: 0, ...L.foodDetails({ meal: form.elements.meal.value }) };
+  let invalid = null;
+  for (const [, label, key, limit] of FOOD_FIELDS) {
+    const input = form.elements[key];
+    const max = Math.max(limit, original?.[key] ?? 0);
+    input.removeAttribute('aria-invalid');
+    if (!input.value.trim()) continue;
+    const value = /^\d+(?:[.,]\d+)?$/.test(input.value.trim()) ? parseNum(input.value) : null;
+    if (value == null || value < 0 || value > max) invalid ||= { input, message: `${label} — укажи число от 0 до ${num(max, 0)}.` };
+    else entry[key] = value;
+  }
+  if (!invalid && !original && !FOOD_FIELDS.some(([, , key]) => entry[key] > 0)) {
+    invalid = { input: form.elements.kcal, message: 'Укажи калории или хотя бы один макронутриент больше нуля.' };
+  }
+  if (!invalid) return entry;
+  error.textContent = invalid.message;
+  error.hidden = false;
+  invalid.input.setAttribute('aria-invalid', 'true');
+  invalid.input.focus();
+  return null;
+}
+
+function editFoodSheet(id) {
+  const food = state.food.find((entry) => entry.id === id);
+  if (!food) return;
+  openSheet({
+    title: 'Изменить продукт',
+    body: `<form class="card stack" id="food-edit-form" novalidate><p class="food-note">${fmtDay(food.date)}</p>
+      ${foodFields(food, 'f-edit', 'food-edit-meal', 'food-edit-error')}<button class="btn" type="submit">Сохранить</button></form>`,
+    onOpen: (el) => {
+      const form = $('#food-edit-form', el);
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        if (cloudConfig && !cloud?.user()) return;
+        const index = state.food.findIndex((entry) => entry.id === id);
+        if (index < 0) { closeSheet(); toast('Запись не найдена'); return; }
+        const { date } = state.food[index];
+        const entry = readFoodForm(form, food);
+        if (!entry) return;
+        state.food[index] = { id, date, ...entry };
+        save(); closeSheet(); render();
+        [...document.querySelectorAll('[data-act="edit-food"]')].find((button) => button.dataset.id === id)?.focus({ preventScroll: true });
+        toast('Запись обновлена');
+      });
+    },
+  });
+}
+
 document.addEventListener('submit', (ev) => {
   const form = ev.target;
   if (form.id !== 'food-form') return;
   ev.preventDefault();
   if (cloudConfig && !cloud?.user()) return;
-  const error = $('#food-error', form);
-  const entry = { title: $('#f-title', form).value.trim() || 'Еда', kcal: 0, protein: 0 };
-  let invalid = null;
-  for (const [id, label, key, limit] of FOOD_FIELDS) {
-    const input = $('#f-' + id, form);
-    input.removeAttribute('aria-invalid');
-    if (!input.value.trim()) continue;
-    const value = /^\d+(?:[.,]\d+)?$/.test(input.value.trim()) ? parseNum(input.value) : null;
-    if (value == null || value < 0 || value > limit) invalid ||= { input, message: `${label} — укажи число от 0 до ${num(limit, 0)}.` };
-    else entry[key] = value;
-  }
-  if (!invalid && !FOOD_FIELDS.some(([, , key]) => entry[key] > 0)) {
-    invalid = { input: $('#f-k', form), message: 'Укажи калории или хотя бы один макронутриент больше нуля.' };
-  }
-  if (invalid) {
-    error.textContent = invalid.message;
-    error.hidden = false;
-    invalid.input.setAttribute('aria-invalid', 'true');
-    invalid.input.focus();
-  } else addFood(entry);
+  const entry = readFoodForm(form);
+  if (entry) addFood(entry);
 });
 
 document.addEventListener('change', ({ target }) => {
@@ -3642,12 +3684,13 @@ document.addEventListener('click', (ev) => {
     case 'history-metric': analyticsFilter.metric = el.dataset.value; render(); break;
     case 'goal': state.settings.nutritionGoal = el.dataset.g; save(); render(); break;
     case 'preset': addFood(L.FOOD_PRESETS[+el.dataset.i], el.dataset.i); break;
+    case 'edit-food': editFoodSheet(el.dataset.id); break;
     case 'del-food': {
       const food = state.food.find((f) => f.id === el.dataset.id);
-      if (food) confirmSheet('Удалить продукт?', `«${food.title}» исчезнет из дневника питания.`, 'Удалить', () => {
+      if (food) confirmSheet('Удалить продукт?', `«${food.title}» · ${fmtDay(food.date)}`, 'Удалить', () => {
         state.food = state.food.filter((f) => f.id !== food.id);
         save(); render();
-        $('#f-title')?.focus({ preventScroll: true });
+        ($('#f-title') || $('#food-day'))?.focus({ preventScroll: true });
         toast('Продукт удалён');
       });
       break;
