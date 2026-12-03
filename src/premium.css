@@ -119,6 +119,7 @@ main.premium-view { display: block; padding-top: 0; padding-bottom: calc(90px + 
 }
 .premium-day span { display: grid; place-items: center; width: 29px; height: 29px; border: 2px solid var(--track); border-radius: 50%; }
 .premium-day.done span { background: #bd91f7; color: #231536; border: 0; font-size: 17px; }
+.premium-day.plan span { border-style: dashed; border-color: var(--accent); color: var(--accent); font-size: 20px; }
 .premium-day[aria-current="date"] span { outline: 2px solid var(--accent); outline-offset: 3px; }
 
 .section-nav, .seg { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 4px; gap: 3px; }

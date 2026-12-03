@@ -97,10 +97,13 @@ const volumeOf = (w) => L.workoutVolume(w, groupOf);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const $ = (sel, root = document) => root.querySelector(sel);
 const parseNum = (s) => { const v = Number(String(s).replace(',', '.').replace(/\s/g, '')); return Number.isFinite(v) ? v : null; };
-// Запланированные тренировки (сохранены на день, но ещё не начаты) не идут в статистику и прогрессию.
-const doneWs = () => state.workouts.filter((w) => !w.planned);
-const recordedWs = () => doneWs().filter((w) => L.workoutSetCount(w) > 0);
-const workoutsSorted = () => [...state.workouts].sort((a, b) => (a.date < b.date ? 1 : -1));
+const completedWorkout = (w) => L.isCompletedWorkout(w, groupOf);
+const doneWs = () => state.workouts.filter(completedWorkout);
+const recordedWs = () => doneWs().filter((w) => L.workoutSetCount(w, groupOf) > 0);
+const newestFirst = (a, b) => toDate(b.date) - toDate(a.date);
+const workoutsSorted = () => [...state.workouts].sort(newestFirst);
+const latestCompletedWorkout = () => doneWs().sort(newestFirst)[0];
+const activeWorkout = () => state.workouts.filter(L.isActiveWorkout).sort((a, b) => toDate(b.startedAt) - toDate(a.startedAt))[0];
 const fullMeasurements = () => state.measurements.filter((m) => !m.isPartial && !m.source);
 const latestFull = () => fullMeasurements().at(-1) || null;
 
@@ -128,7 +131,7 @@ const CUSTOM_COLORS = [['#8e8e93', '#636366'], ['#ff6482', '#ff2d55'], ['#ffb340
 /** Комплекс для дома: готовый или свой. */
 function planById(id) {
   const h = homeById(id);
-  if (h) return homeScaled(h, state.workouts.filter((w) => w.programID === `home:${id}` && w.finishedAt).length);
+  if (h) return homeScaled(h, doneWs().filter((w) => w.programID === `home:${id}`).length);
   const i = (state.templates || []).findIndex((t) => t.kind === 'home' && t.id === id);
   if (i < 0) return null;
   const t = state.templates[i];
@@ -136,6 +139,10 @@ function planById(id) {
   return { ...t, custom: true, level: '', equipment: 'Своя тренировка', summary: '', c1, c2 };
 }
 const isHomeWorkout = (w) => typeof w.programID === 'string' && w.programID.startsWith('home:');
+const setGroup = (w, e) => isHomeWorkout(w) ? 'home' : groupOf(e.name);
+const markedSet = (w, e, s) => s.isDone !== false && L.validSet(s, setGroup(w, e));
+const previousWorkoutEntry = (w, name, before = w.date) => L.previousEntry(
+  doneWs().filter((x) => isHomeWorkout(x) === isHomeWorkout(w)), name, before, w.id, groupOf);
 
 function toast(text) {
   $('.toast')?.remove();
@@ -293,9 +300,9 @@ function premiumHeader(title) {
 
 function upcomingWorkout(program = L.programById(state.settings.activeProgram)) {
   const workouts = workoutsSorted();
-  const active = workouts.find((w) => w.startedAt && !w.finishedAt && !w.planned);
+  const active = activeWorkout();
   const planned = workouts.filter((w) => w.planned && !w.finishedAt && dayKeyOf(w.date) >= dayKeyOf(new Date())).at(-1);
-  const dayIndex = program ? L.nextDay(program, state.workouts) : 0;
+  const dayIndex = program ? L.nextDay(program, state.workouts, groupOf) : 0;
   const day = program?.days[dayIndex];
   const workout = active || planned;
   return {
@@ -314,16 +321,18 @@ function weeklyActivity() {
   const now = new Date();
   const monday = L.weekStart(now);
   const today = dayKeyOf(now);
-  const completed = new Set(recordedWs().filter((w) => w.finishedAt).map((w) => dayKeyOf(w.date)));
+  const completed = new Set(doneWs().map((w) => dayKeyOf(w.date)));
+  const plans = new Set(state.workouts.filter((w) => w.planned).map((w) => dayKeyOf(w.date)));
   let count = 0;
   const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((label, i) => {
     const date = new Date(monday);
     date.setDate(date.getDate() + i);
     const key = dayKeyOf(date);
     const done = completed.has(key);
+    const planned = plans.has(key);
     if (done) count++;
-    return `<button class="premium-day ${done ? 'done' : ''}" data-act="cal-day" data-day="${key}"
-      aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : ''}</span></button>`;
+    return `<button class="premium-day ${done ? 'done' : planned ? 'plan' : ''}" data-act="cal-day" data-day="${key}"
+      aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}${planned ? ', есть план' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : planned ? '·' : ''}</span></button>`;
   }).join('');
   return `<section class="premium-week"><div class="premium-row"><h3>Активность недели</h3><p>${count} из 7 дней</p></div>
     <div class="premium-days">${days}</div></section>`;
@@ -795,7 +804,7 @@ function previewReport(report) {
 
 // ───────── Дневник ─────────
 function workoutStats(w) {
-  const vol = volumeOf(w), sets = L.workoutSetCount(w);
+  const vol = volumeOf(w), sets = L.workoutSetCount(w, groupOf);
   return [`${w.exercises.length} ${plural(w.exercises.length, 'упражнение', 'упражнения', 'упражнений')}`, `${sets} ${plural(sets, 'подход', 'подхода', 'подходов')}`, vol ? tonnage(vol) : null, w.durationMinutes ? `${w.durationMinutes} мин` : null].filter(Boolean);
 }
 
@@ -803,10 +812,10 @@ function weekRings() {
   const program = L.programById(state.settings.activeProgram);
   const perWeek = program?.perWeek || 3;
   const ws0 = L.weekStart(new Date());
-  const week = recordedWs().filter((w) => toDate(w.date) >= ws0);
+  const week = doneWs().filter((w) => toDate(w.date) >= ws0);
   const count = week.length;
   const mins = week.reduce((a, w) => a + (w.durationMinutes || 0), 0);
-  const sets = week.reduce((a, w) => a + L.workoutSetCount(w), 0);
+  const sets = week.reduce((a, w) => a + L.workoutSetCount(w, groupOf), 0);
   const tMin = perWeek * 45, tSets = perWeek * 18;
   return `<section class="card rings-card">
     ${rings([{ frac: count / perWeek, color: 'var(--pink)' }, { frac: mins / tMin, color: 'var(--green)' }, { frac: sets / tSets, color: 'var(--teal)' }], { label: 'Неделя' })}
@@ -835,7 +844,8 @@ function workoutRow(w) {
   return `<a class="item" href="#w-${w.id}">${first ? thumb(first) : `<span class="thumb">${icon.dumbbell}</span>`}
     <span class="grow"><span class="title"><b>${esc(w.title)}</b></span>
       <div class="sub">${w.exercises.map((e) => esc(e.name)).slice(0, 3).join(', ') || 'Без упражнений'}${w.exercises.length > 3 ? ` и ещё ${w.exercises.length - 3}` : ''}</div>
-      <div class="stat-line">${home ? `<span>${w.durationMinutes || 0} мин</span><span>${w.exercises.length} ${plural(w.exercises.length, 'упражнение', 'упражнения', 'упражнений')}</span>` : workoutStats(w).map((x) => `<span>${x}</span>`).join('')}${!home && !w.finishedAt && !w.durationMinutes && w.exercises.length ? `<span>${estText(estWorkout(w))}</span>` : ''}${w.planned ? '<span class="badge plan">запланирована</span>' : !w.finishedAt ? '<span class="badge normal">идёт</span>' : ''}</div></span>
+      <div class="stat-line">${home ? `<span>${w.durationMinutes || 0} мин</span><span>${w.exercises.length} ${plural(w.exercises.length, 'упражнение', 'упражнения', 'упражнений')}</span>` : workoutStats(w).map((x) => `<span>${x}</span>`).join('')}${w.planned && !home && w.exercises.length ? `<span>${estText(estWorkout(w))}</span>` : ''}
+      ${w.planned ? '<span class="badge plan">запланирована</span>' : L.isActiveWorkout(w) ? '<span class="badge normal">идёт</span>' : completedWorkout(w) ? '' : w.finishedAt ? '<span class="badge normal">без выполнения</span>' : '<span class="badge normal">черновик</span>'}</div></span>
     <span class="value small">${fmtDay(w.date, false)}</span>${icon.chev}</a>`;
 }
 
@@ -843,7 +853,7 @@ function viewTrainingProgram() {
   const program = L.programById(state.settings.activeProgram);
   const next = upcomingWorkout(program);
   const week = L.weekStart(new Date());
-  const count = program ? state.workouts.filter((w) => w.programID === program.id && w.finishedAt && toDate(w.date) >= week).length : 0;
+  const count = program ? doneWs().filter((w) => w.programID === program.id && toDate(w.date) >= week).length : 0;
   return {
     ...premiumHeader('Тренировки'),
     html: `${workoutNav('diary-program')}${demoBanner()}
@@ -871,11 +881,14 @@ function viewTrainingProgram() {
 
 function viewDiary(section) {
   if (section === 'program') return viewTrainingProgram();
-  const ws = workoutsSorted();
+  const history = section === 'history';
+  const ws = workoutsSorted().filter((w) => !history || (!w.planned && !L.isActiveWorkout(w)));
+  const active = activeWorkout();
+  const last = latestCompletedWorkout();
   const program = L.programById(state.settings.activeProgram);
   let next = '';
   if (program) {
-    const d = L.nextDay(program, state.workouts);
+    const d = L.nextDay(program, state.workouts, groupOf);
     const day = program.days[d];
     const first = day.items[0]?.exercise;
     next = `<section class="card next-up">
@@ -895,14 +908,14 @@ function viewDiary(section) {
       <a class="text-btn" href="#build-gym-${t.id}">Изменить</a>${favoriteButton('template', t.id, t.title)}</div>`).join('')}
     <a class="item" href="#build-gym"><span class="thumb" style="--g:var(--orange)">${icon.plus}</span><span class="grow"><span class="title">Собрать свою тренировку</span><div class="sub">Свои упражнения, подходы и повторы</div></span>${icon.chev}</a></section>`;
   const actions = `<section class="card list">
-    <button class="item" data-act="new-workout"><span class="thumb" style="--g:var(--orange)">${icon.plus}</span><span class="grow title">Пустая тренировка</span>${icon.chev}</button>
-    ${ws[0] ? `<button class="item" data-act="repeat-last"><span class="thumb" style="--g:var(--blue)">${icon.repeat}</span><span class="grow"><span class="title">Повторить последнюю</span><div class="sub">${esc(ws[0].title)}</div></span>${icon.chev}</button>` : ''}
+    <button class="item" data-act="new-workout"><span class="thumb" style="--g:var(--orange)">${active ? icon.play : icon.plus}</span><span class="grow title">${active ? 'Продолжить тренировку' : 'Пустая тренировка'}</span>${icon.chev}</button>
+    ${last ? `<button class="item" data-act="repeat-last"><span class="thumb" style="--g:var(--blue)">${icon.repeat}</span><span class="grow"><span class="title">Повторить последнюю</span><div class="sub">${esc(last.title)}</div></span>${icon.chev}</button>` : ''}
     <a class="item" href="#home"><span class="thumb" style="--g:var(--pink)">${icon.home}</span><span class="grow title">Тренировка дома</span>${icon.chev}</a>
     <a class="item" href="#programs"><span class="thumb" style="--g:var(--purple)">${icon.list}</span><span class="grow"><span class="title">Программы</span>${program ? `<div class="sub">${esc(program.title)}</div>` : ''}</span>${icon.chev}</a>
   </section>`;
   let list = '';
   if (!ws.length) {
-    list = `<section class="card empty"><div class="art">${icon.dumbbell}</div><h2>Тренировок пока нет</h2><p>Начни пустую тренировку, выбери программу или позанимайся дома. Подходы из прошлого раза подставятся сами.</p></section>`;
+    list = `<section class="card empty"><div class="art">${icon.dumbbell}</div><h2>${history ? 'История тренировок пока пуста' : 'Тренировок пока нет'}</h2>${history ? '<a class="btn" href="#diary">К дневнику</a>' : '<p>Начни пустую тренировку, выбери программу или позанимайся дома. Подходы из прошлого раза подставятся сами.</p>'}</section>`;
   } else {
     let month = '';
     let group = [];
@@ -914,7 +927,6 @@ function viewDiary(section) {
     }
     flushGroup();
   }
-  const history = section === 'history';
   const shortcuts = `<div class="workout-shortcuts">
     <a class="btn secondary" href="#home">${icon.home} Дома</a>
     <a class="btn secondary" href="#gym">${icon.dumbbell} Тренажёры</a>
@@ -924,19 +936,46 @@ function viewDiary(section) {
     html: `${workoutNav(history ? 'diary-history' : 'diary')}${demoBanner()}${history ? list : `${next}${shortcuts}${actions}${mineHtml}${weekRings()}${calendarCard()}${advisorCard()}<a class="btn secondary block" href="#catalog">Справочник упражнений</a>${list}`}` };
 }
 
-/** day: ключ дня «ГГГГ-ММ-ДД» из календаря; время берётся текущее, дата из календаря. */
-function newWorkout(fromProgram = null, dayIndex = 0, day = null) {
-  if (state.demo) clearDemo(false);
-  const w = fromProgram ? L.workoutFromProgram(fromProgram, dayIndex, state.workouts, groupOf)
-    : { id: L.uid(), date: new Date().toISOString(), title: 'Тренировка', note: '', durationMinutes: null, programID: null, programDay: null, finishedAt: null, exercises: [] };
-  if (day && /^\d{4}-\d{2}-\d{2}$/.test(day) && day !== dayKeyOf(new Date())) {
-    const [y, m, d] = day.split('-').map(Number);
-    const at = new Date(); at.setFullYear(y, m - 1, d);
-    w.date = at.toISOString();
-  } else if (cloudConfig) w.startedAt = w.date;
-  state.workouts.push(w);
+function emptyWorkout() {
+  return { id: L.uid(), date: new Date().toISOString(), title: 'Тренировка', note: '', durationMinutes: null, programID: null, programDay: null, finishedAt: null, exercises: [] };
+}
+
+function repeatWorkout(source) {
+  const w = emptyWorkout();
+  w.title = source.title;
+  if (isHomeWorkout(source)) w.programID = source.programID;
+  w.exercises = source.exercises.map((e) => ({
+    name: e.name,
+    sets: e.sets.filter((s) => s.isDone !== false && L.validSet(s, setGroup(source, e))).map(({ count, ...s }) => ({ ...s, isDone: false })),
+  })).filter((e) => e.sets.length);
+  return w;
+}
+
+function resumeWorkout() {
+  if (player.el) { toast('Домашняя тренировка уже открыта'); return true; }
+  const active = activeWorkout();
+  if (!active) return false;
+  go(`w-${active.id}`);
+  return true;
+}
+
+function beginWorkout(w) {
+  if (L.isActiveWorkout(w)) return true;
+  if (w.finishedAt || completedWorkout(w) || resumeWorkout()) return false;
+  const now = new Date().toISOString();
+  if (w.planned) w.date = now;
+  delete w.planned;
+  w.startedAt = now;
+  if (!state.workouts.includes(w)) state.workouts.push(w);
   save();
-  go(`w-${w.id}`);
+  return true;
+}
+
+function newWorkout(fromProgram = null, dayIndex = 0) {
+  if (resumeWorkout()) return;
+  if (state.demo) clearDemo(false);
+  const w = fromProgram ? L.workoutFromProgram(fromProgram, dayIndex, doneWs(), groupOf) : emptyWorkout();
+  if (beginWorkout(w)) go(`w-${w.id}`);
 }
 
 /** Строка про гриф под упражнением со штангой: вес грифа и блины на сторону. */
@@ -953,11 +992,42 @@ const homeSetText = (s) => (s.count ? `${s.count} повт. за ${s.reps} с` :
 function setText(s, name, w) {
   if (isHomeWorkout(w)) return homeSetText(s);
   if (groupOf(name) !== 'cardio') return `${num(s.weight, 2)}×${s.reps}`;
-  return [s.weight ? `${num(s.weight, 2)} мин` : '', s.reps ? `${s.reps} км` : '', s.level ? `ур. ${num(s.level, 1)}` : ''].filter(Boolean).join(' · ') || '—';
+  return [s.weight ? `${num(s.weight, 2)} мин` : '', s.reps ? `${num(s.reps, 10)} км` : '', s.level ? `ур. ${num(s.level, 1)}` : ''].filter(Boolean).join(' · ') || '—';
 }
 
 // ───────── Календарь тренировок ─────────
 const dayKeyOf = (d) => { const x = toDate(d); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`; };
+const WORKOUT_MIN_DATE = '1900-01-01';
+function dateInputValue(date) {
+  const d = toDate(date);
+  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+}
+function workoutMaxDate(w) {
+  const now = new Date();
+  return w.planned ? `${now.getFullYear() + 10}-12-31` : dayKeyOf(now);
+}
+const planDateText = (date) => `Запланирована на ${fmtDay(date)}, ${toDate(date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' })}`;
+
+function saveWorkoutDate(w, input) {
+  const d = new Date(input.value);
+  const day = input.value.slice(0, 10);
+  const error = $('#w-date-error');
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(input.value) || !Number.isFinite(+d) ||
+      day < WORKOUT_MIN_DATE || day > workoutMaxDate(w) || dateInputValue(d) !== input.value) {
+    input.value = dateInputValue(w.date);
+    input.setAttribute('aria-invalid', 'true');
+    error.textContent = `Укажи дату от 1900 года ${w.planned ? `до конца ${workoutMaxDate(w).slice(0, 4)} года` : 'до сегодняшнего дня'} и проверь время.`;
+    error.hidden = false;
+    return;
+  }
+  w.date = d.toISOString();
+  input.removeAttribute('aria-invalid');
+  error.hidden = true;
+  $('#workout-day').textContent = fmtDay(w.date);
+  const plan = $('#workout-plan-date');
+  if (plan) plan.textContent = planDateText(w.date);
+  save();
+}
 const calBase = () => { const d = ui.calMonth ? new Date(ui.calMonth) : new Date(); d.setDate(1); d.setHours(12, 0, 0, 0); return d; };
 function workoutsByDay() {
   const map = new Map();
@@ -997,8 +1067,14 @@ function viewCalendar() {
   const base = calBase();
   const months = [];
   for (let i = 0; i < 6; i++) { const d = new Date(base); d.setMonth(d.getMonth() - i); months.push(d); }
-  const total = (d) => { const p = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`; return [...byDay.entries()].filter(([k, ws]) => k.startsWith(p) && ws.some((w) => !w.planned)).length; };
-  return { title: 'Календарь', top: topBack('#today', 'Календарь'), html: months.map((d) => `<div class="section-title">${monthTitle(d)}${total(d) ? ` · ${total(d)} ${plural(total(d), 'день', 'дня', 'дней')}` : ''}</div><section class="card cal-card">${monthGrid(d, byDay)}</section>`).join('') + '<p class="small muted" style="text-align:center">Зал отмечен акцентным цветом, дом — розовым, планы — контуром. Нажми на любой день, чтобы открыть тренировку или сохранить новую.</p>' };
+  const total = (d) => { const p = dayKeyOf(d).slice(0, 7); return [...byDay.entries()].filter(([k, ws]) => k.startsWith(p) && ws.some(completedWorkout)).length; };
+  return { title: 'Календарь', top: topBack('#today', 'Календарь'),
+    html: months.map((d, i) => `<section class="card cal-card">${i === 0 ? `<div class="cal-head">
+      <button class="icon-btn" data-act="cal-month" data-d="-1" aria-label="Прошлый месяц">${icon.back}</button>
+      <h2 class="grow">${monthTitle(d)}</h2>
+      <button class="icon-btn fwd" data-act="cal-month" data-d="1" aria-label="Следующий месяц">${icon.back}</button></div>` :
+    `<h2>${monthTitle(d)}${total(d) ? ` · ${total(d)} ${plural(total(d), 'день', 'дня', 'дней')}` : ''}</h2>`}${monthGrid(d, byDay)}</section>`).join('') +
+    '<p class="small muted" style="text-align:center">Зал отмечен акцентным цветом, дом — розовым, планы — контуром. Нажми на любой день, чтобы открыть тренировку или сохранить новую.</p>' };
 }
 function calDay(k) {
   const ws = workoutsByDay().get(k) || [];
@@ -1006,11 +1082,11 @@ function calDay(k) {
   const title = date.toLocaleDateString('ru-RU', { weekday: 'long', day: 'numeric', month: 'long' });
   const today = dayKeyOf(new Date());
   const program = L.programById(state.settings.activeProgram);
-  const last = doneWs().sort((a, b) => (a.date < b.date ? 1 : -1))[0];
+  const last = latestCompletedWorkout();
   const opt = (kind, id, name, sub, ic, color) => `<button class="item" data-act="plan-day" data-day="${k}" data-kind="${kind}" data-id="${esc(String(id ?? ''))}"><span class="thumb" style="--g:${color}">${ic}</span><span class="grow"><span class="title">${esc(name)}</span>${sub ? `<div class="sub">${esc(sub)}</div>` : ''}</span><span class="add-ic">${icon.plus}</span></button>`;
   const opts = [
     ...(state.templates || []).filter((t) => t.kind === 'gym' && t.items.length).map((t) => opt('tpl', t.id, t.title, `${estText(estItems(t.items))} · ${t.items.map((x) => x.exercise).slice(0, 3).join(', ')}`, icon.dumbbell, 'var(--orange)')),
-    ...(program ? (() => { const d = L.nextDay(program, doneWs()); return [opt('program', d, program.days[d].title, `${program.title} · день ${d + 1} · ${estText(estItems(program.days[d].items))}`, icon.list, 'var(--purple)')]; })() : []),
+    ...(program ? (() => { const d = L.nextDay(program, doneWs(), groupOf); return [opt('program', d, program.days[d].title, `${program.title} · день ${d + 1} · ${estText(estItems(program.days[d].items))}`, icon.list, 'var(--purple)')]; })() : []),
     ...(last ? [opt('repeat', last.id, `Как «${last.title}»`, `${fmtDay(last.date, false)} · ${last.exercises.length} ${plural(last.exercises.length, 'упражнение', 'упражнения', 'упражнений')} · ${last.durationMinutes ? `${last.durationMinutes} мин` : estText(estWorkout(last))}`, icon.repeat, 'var(--blue)')] : []),
     opt('empty', '', 'Пустая тренировка', 'Упражнения добавишь потом', icon.plus, 'var(--gray, #8e8e93)'),
   ].join('');
@@ -1026,6 +1102,10 @@ function calDay(k) {
 
 /** Сохраняет тренировку на выбранный день, не открывая её. */
 function planDay(k, kind, id, programID = state.settings.activeProgram) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(k) || dayKeyOf(k) !== k || k < WORKOUT_MIN_DATE || k > workoutMaxDate({ planned: true })) {
+    toast('Выбери допустимую дату в календаре');
+    return;
+  }
   let w;
   if (kind === 'tpl') {
     const t = (state.templates || []).find((x) => x.id === id);
@@ -1037,11 +1117,9 @@ function planDay(k, kind, id, programID = state.settings.activeProgram) {
     if (!program) return;
     w = L.workoutFromProgram(program, +id || 0, doneWs(), groupOf);
   } else {
-    const src = kind === 'repeat' ? state.workouts.find((x) => x.id === id) : null;
-    w = { id: L.uid(), date: '', title: src?.title || 'Тренировка', note: '', durationMinutes: null, programID: null, programDay: null, finishedAt: null,
-      exercises: src ? src.exercises.map((e) => ({ name: e.name, sets: e.sets.filter((x) => !x.isWarmup).map((x) => ({ ...x, isDone: false })) })) : [] };
+    const src = kind === 'repeat' ? doneWs().find((x) => x.id === id) : null;
+    w = src ? repeatWorkout(src) : emptyWorkout();
   }
-  w.id = L.uid();
   if (state.demo) clearDemo(false);
   const [y, m, d] = k.split('-').map(Number);
   const at = new Date(); at.setFullYear(y, m - 1, d);
@@ -1064,18 +1142,19 @@ const machineFor = (exercise) => {
 };
 let gymBusy = false;
 
-/** Последняя открытая тренировка за 12 часов или новая; упражнение добавляется, если его там нет. */
 function addToWorkout(name, sets) {
-  let w = [...state.workouts].reverse().find((q) => !q.finishedAt && !q.planned && Date.now() - new Date(q.date) < 12 * 3600000 && Date.now() - new Date(q.date) > -3600000);
-  if (!w) { w = { id: L.uid(), date: new Date().toISOString(), title: 'Тренировка', note: '', durationMinutes: null, programID: null, programDay: null, finishedAt: null, exercises: [] }; state.workouts.push(w); }
+  if (player.el) { toast('Сначала закончи домашнюю тренировку'); return null; }
+  const w = activeWorkout() || emptyWorkout();
+  if (isHomeWorkout(w)) { go(`w-${w.id}`); toast('Сначала закончи домашнюю тренировку'); return null; }
+  if (!beginWorkout(w)) return null;
   if (!w.exercises.some((e) => e.name === name)) w.exercises.push({ name, sets });
   return w;
 }
 
 function lastResult(name) {
-  const prev = L.previousEntry(doneWs(), name, new Date(Date.now() + 864e5).toISOString(), null);
+  const prev = previousWorkoutEntry({}, name, new Date(Date.now() + 864e5).toISOString());
   if (!prev) return '';
-  const sets = L.workingSets(prev.e);
+  const sets = L.workingSets(prev.e, setGroup(prev.w, prev.e));
   return sets.length ? `${fmtDay(prev.w.date, false)}: ${sets.map((q) => setText(q, name, prev.w)).join(', ')}` : '';
 }
 
@@ -1246,19 +1325,19 @@ function cardioPhoto(w, ei) {
       const { image } = await aiPhotoFrom(f);
       const r = await AI.readCardioDisplay(image, E.name, cloud?.invokeAI);
       // Пока ИИ читал табло, данные могли перечитаться: берём тренировку и упражнение заново по id и имени.
-      const cw = state.workouts.find((x) => x.id === w.id) || w;
-      const CE = cw.exercises[ei]?.name === E.name ? cw.exercises[ei] : cw.exercises.find((x) => x.name === E.name) || E;
-      // Каждое фото табло = новый подход. Пустой незаполненный подход используем, заполненные не трогаем.
-      let S = CE.sets.find((x) => !x.isDone && !x.weight && !x.reps);
-      if (!S) { S = { weight: 0, reps: 0, isWarmup: false, isDone: false }; CE.sets.push(S); }
-      if (r.minutes != null) S.weight = r.minutes;
-      if (r.km != null) S.reps = Math.round(r.km);
-      if (r.level != null) S.level = r.level;
-      S.isDone = true;
+      const cw = state.workouts.find((x) => x.id === w.id);
+      const CE = cw?.exercises[ei]?.name === E.name ? cw.exercises[ei] : cw?.exercises.find((x) => x.name === E.name);
+      if (!CE) return;
+      const set = { weight: r.minutes ?? 0, reps: r.km ?? 0, ...(r.level != null ? { level: r.level } : {}), isWarmup: false, isDone: true };
+      const recorded = L.validSet(set, 'cardio') && !cw.planned;
+      if (recorded) {
+        const at = CE.sets.findIndex((x) => !x.isDone && !x.weight && !x.reps);
+        CE.sets.splice(at < 0 ? CE.sets.length : at, at < 0 ? 0 : 1, set);
+      }
       const line = `${E.name}: ${[r.minutes != null ? `${num(r.minutes, 1)} мин` : '', r.km != null ? `${num(r.km, 2)} км` : '', r.level != null ? `уровень ${num(r.level, 1)}` : '', r.calories != null ? `${r.calories} ккал` : ''].filter(Boolean).join(', ')}`;
       cw.note = (cw.note ? `${cw.note}\n` : '') + line;
       save(); flush();
-      toast(`Подход ${CE.sets.indexOf(S) + 1} записан: ${line.slice(E.name.length + 2)}`);
+      toast(`${recorded ? 'Подход записан' : 'Сохранено в заметке'}: ${line.slice(E.name.length + 2)}`);
     } catch (e) {
       toast(e.message || 'Не получилось прочитать табло');
     } finally {
@@ -1268,10 +1347,11 @@ function cardioPhoto(w, ei) {
   });
 }
 
-function setsFromPrevious(name, beforeIso, exceptId) {
-  const prev = L.previousEntry(doneWs(), name, beforeIso, exceptId);
-  if (!prev) return groupOf(name) === 'cardio' ? [{ weight: 0, reps: 0, isWarmup: false, isDone: false }] : [{ weight: 0, reps: 0, isWarmup: false, isDone: false }, { weight: 0, reps: 0, isWarmup: false, isDone: false }, { weight: 0, reps: 0, isWarmup: false, isDone: false }];
-  return prev.e.sets.filter((s) => s.isDone !== false).map((s) => ({ weight: s.weight, reps: s.reps, ...(s.level ? { level: s.level } : {}), isWarmup: !!s.isWarmup, isDone: false }));
+function setsFromPrevious(name, beforeIso, exceptId, programID) {
+  const prev = previousWorkoutEntry({ id: exceptId, programID }, name, beforeIso);
+  if (!prev) return Array.from({ length: programID?.startsWith('home:') || groupOf(name) === 'cardio' ? 1 : 3 }, () =>
+    ({ weight: 0, reps: 0, isWarmup: false, isDone: false }));
+  return prev.e.sets.filter((s) => markedSet(prev.w, prev.e, s)).map((s) => ({ weight: s.weight, reps: s.reps, ...(s.level ? { level: s.level } : {}), isWarmup: !!s.isWarmup, isDone: false }));
 }
 
 /** Время с начала тренировки: «12:05» или «1:02:30». */
@@ -1305,18 +1385,39 @@ function remindWorkout(w) {
   toast('Открой загруженный файл и нажми «Добавить» — календарь напомнит за час и в начале');
 }
 
-/** Завершение: неотмеченные подходы убрать или засчитать, длительность по секундомеру. */
+function validWorkoutRow(w, e, s, ei, si) {
+  const invalid = currentWorkout() === w && $(`[data-in][data-e="${ei}"][data-s="${si}"][aria-invalid="true"]`);
+  return !invalid && L.validSet(s, setGroup(w, e));
+}
+
+function markWorkoutRow(w, ei, si) {
+  const e = w.exercises[ei];
+  const set = e.sets[si];
+  const group = setGroup(w, e);
+  if (!validWorkoutRow(w, e, set, ei, si)) {
+    toast(group === 'cardio' ? 'Укажи минуты или километры' : group === 'home' ? 'Укажи целое число секунд' : 'Проверь вес и укажи целое число повторов');
+    return false;
+  }
+  if (w.planned && !beginWorkout(w)) return false;
+  set.isDone = true;
+  save();
+  if (L.isActiveWorkout(w)) startTimer(state.settings.restSeconds || 120, w.id, set);
+  return true;
+}
+
 function finishWorkout(w, how) {
-  const undone = w.exercises.reduce((a, e) => a + e.sets.filter((x) => !x.isDone && !x.isWarmup).length, 0);
-  if (!w.finishedAt && undone && !how) {
-    const done = w.exercises.reduce((a, e) => a + e.sets.filter((x) => x.isDone && !x.isWarmup).length, 0);
+  if (!L.isActiveWorkout(w)) return;
+  const total = w.exercises.reduce((n, e) => n + e.sets.length, 0);
+  const done = w.exercises.reduce((n, e) => n + e.sets.filter((s) => markedSet(w, e, s)).length, 0);
+  const valid = w.exercises.reduce((n, e, ei) => n + e.sets.filter((s, si) => validWorkoutRow(w, e, s, ei, si)).length, 0);
+  if (!how && (!done || done < total)) {
     openSheet({
-      title: 'Не все подходы отмечены', left: 'Назад',
-      body: `<p style="margin:0">${done ? `Отмечено ${done} ${plural(done, 'подход', 'подхода', 'подходов')}, не отмечено ${undone}.` : `Ни один из ${undone} ${plural(undone, 'подхода', 'подходов', 'подходов')} не отмечен.`} Что сделать с неотмеченными?</p>
+      title: done ? 'Не все подходы отмечены' : 'Нет выполненных подходов', left: 'Назад',
+      body: `<p style="margin:0">${done ? `Выполнено ${done} из ${total} подходов. В статистику попадут только выполненные.` : 'В статистику не попадёт запись без выполненных подходов.'}</p>
         ${done ? `<button class="btn block" data-how="drop">Убрать неотмеченные</button>` : ''}
-        <button class="btn ${done ? 'secondary' : ''} block" data-how="all">Я сделал все, засчитать</button>
-        <button class="btn ghost block" data-how="back">Вернуться к тренировке</button>
-        <p class="small muted" style="margin:0">В статистику и прогресс весов идут только сделанные подходы.</p>`,
+        ${valid > done ? `<button class="btn ${done ? 'secondary' : ''} block" data-how="all">${valid === total ? 'Я сделал все, засчитать' : 'Засчитать заполненные'}</button>` : ''}
+        ${done ? '' : '<button class="btn secondary block" data-how="empty">Сохранить без выполнения</button>'}
+        <button class="btn ghost block" data-how="back">Вернуться к тренировке</button>`,
       onOpen: (el) => el.addEventListener('click', (ev) => {
         const h = ev.target.closest('[data-how]')?.dataset.how;
         if (!h) return;
@@ -1326,18 +1427,18 @@ function finishWorkout(w, how) {
     });
     return;
   }
-  delete w.planned;
-  if (!w.finishedAt) {
-    if (how === 'drop') for (const e of w.exercises) e.sets = e.sets.filter((x) => x.isDone || x.isWarmup);
-    if (how === 'all') for (const e of w.exercises) for (const x of e.sets) x.isDone = true;
-    w.exercises = w.exercises.filter((e) => e.sets.some((x) => !x.isWarmup) || e.sets.length && how !== 'drop');
-    const now = new Date();
-    w.finishedAt = now.toISOString();
-    const mins = Math.round((now - toDate(w.startedAt || w.date)) / 60000);
-    if (w.durationMinutes == null && mins > 0 && mins <= 300) w.durationMinutes = mins;
-    delete w.startedAt;
-  }
-  ui.timer = null; drawTimer();
+  w.exercises.forEach((e, ei) => {
+    if (how === 'all') e.sets.forEach((s, si) => { s.isDone = markedSet(w, e, s) || validWorkoutRow(w, e, s, ei, si); });
+    if (how === 'empty') e.sets.forEach((s) => { s.isDone = false; });
+    if (how === 'drop') e.sets = e.sets.filter((s) => markedSet(w, e, s));
+  });
+  if (how === 'drop') w.exercises = w.exercises.filter((e) => e.sets.length);
+  const now = new Date();
+  w.finishedAt = now.toISOString();
+  const mins = Math.round((now - toDate(w.startedAt)) / 60000);
+  if (w.durationMinutes == null && mins > 0 && mins <= 300) w.durationMinutes = mins;
+  delete w.startedAt;
+  if (ui.timer?.workoutId === w.id) { ui.timer = null; drawTimer(); }
   if (lock.id === w.id) lockStop();
   save(); go('diary'); toast('Тренировка сохранена');
 }
@@ -1345,26 +1446,25 @@ function finishWorkout(w, how) {
 function viewWorkout(id) {
   const w = state.workouts.find((x) => x.id === id);
   if (!w) return { title: 'Тренировка', top: topBack('#diary', 'Тренировка'), html: '<section class="card empty"><h2>Тренировка не найдена</h2><a class="btn" href="#diary">К дневнику</a></section>' };
-  // В локальной версии открытие свежей тренировки запускает таймер. В облачной версии запуск — явное действие.
-  if (!cloudConfig && !w.finishedAt && !w.planned && !w.startedAt && Math.abs(Date.now() - toDate(w.date)) < 3 * 3600000) { w.startedAt = new Date().toISOString(); save(); }
   const blocks = w.exercises.map((e, ei) => {
     const g = groupOf(e.name);
-    const prev = L.previousEntry(doneWs(), e.name, w.date, w.id);
+    const prev = previousWorkoutEntry(w, e.name);
     const range = rangeFor(w, e.name);
-    const sug = prev ? L.suggest(prev.e.sets, e.name, g, range) : null;
-    const isCardio = g === 'cardio' && !isHomeWorkout(w);
-    const prevText = prev ? `Прошлый раз ${fmtDay(prev.w.date, false)}: ${L.workingSets(prev.e).map((s) => (isCardio ? `${num(s.weight, 2)} мин, ${s.reps} км${s.level ? `, уровень ${num(s.level, 1)}` : ''}` : isHomeWorkout(w) ? homeSetText(s) : `${num(s.weight, 2)}×${s.reps}`)).join('; ')}` : 'Первый раз в дневнике';
+    const sug = prev && !isHomeWorkout(w) ? L.suggest(prev.e.sets, e.name, g, range) : null;
+    const isCardio = setGroup(w, e) === 'cardio';
+    const prevText = prev ? `Прошлый раз ${fmtDay(prev.w.date, false)}: ${L.workingSets(prev.e, setGroup(prev.w, prev.e)).map((s) => setText(s, e.name, prev.w)).join('; ')}` : 'Первый раз в дневнике';
     const timed = isHomeWorkout(w);
     const note = state.exercises.find((x) => x.name === e.name)?.note;
     let n = 0;
     const rows = e.sets.map((s, si) => {
       const label = s.isWarmup ? 'Р' : String(++n);
-      return `<div class="set-row ${s.isDone ? 'done' : ''}">
+      const done = markedSet(w, e, s);
+      return `<div class="set-row ${done ? 'done' : ''}">
         <button class="set-no ${s.isWarmup ? 'warm' : ''}" data-act="toggle-warm" data-e="${ei}" data-s="${si}" aria-label="${label}: ${s.isWarmup ? 'разминочный подход, сделать рабочим' : 'рабочий подход, сделать разминочным'}">${label}</button>
         <input inputmode="decimal" enterkeyhint="next" aria-label="${isCardio ? 'Минуты' : 'Вес, кг'}" data-in="weight" data-e="${ei}" data-s="${si}" value="${s.weight ? num(s.weight, 2).replace(/\s/g, '') : ''}" placeholder="0">
-        <input inputmode="numeric" enterkeyhint="${isCardio ? 'next' : 'done'}" aria-label="${isCardio ? 'Километры' : timed ? 'Секунды' : 'Повторы'}" data-in="reps" data-e="${ei}" data-s="${si}" value="${s.reps || ''}" placeholder="0">
+        <input inputmode="${isCardio ? 'decimal' : 'numeric'}" enterkeyhint="${isCardio ? 'next' : 'done'}" aria-label="${isCardio ? 'Километры' : timed ? 'Секунды' : 'Повторы'}" data-in="reps" data-e="${ei}" data-s="${si}" value="${s.reps ? String(s.reps).replace('.', ',') : ''}" placeholder="0">
         ${isCardio ? `<input inputmode="decimal" enterkeyhint="done" aria-label="Уровень сопротивления" data-in="level" data-e="${ei}" data-s="${si}" value="${s.level ? num(s.level, 1).replace(/\s/g, '') : ''}" placeholder="0">` : ''}
-        <button class="done-btn ${s.isDone ? 'on' : ''}" data-act="toggle-done" data-e="${ei}" data-s="${si}" aria-label="Подход выполнен" aria-pressed="${s.isDone}">${icon.check}</button>
+        <button class="done-btn ${done ? 'on' : ''}" data-act="toggle-done" data-e="${ei}" data-s="${si}" aria-label="Подход выполнен" aria-pressed="${done}">${icon.check}</button>
         <button class="x-btn" data-act="del-set" data-e="${ei}" data-s="${si}" aria-label="Удалить подход">${icon.x}</button></div>`;
     }).join('');
     return `<section class="card ex-card">
@@ -1380,24 +1480,25 @@ function viewWorkout(id) {
         : `<button class="btn ghost block" style="margin-top:6px;min-height:40px" data-act="add-set" data-e="${ei}">${icon.plus} Подход</button>`}
     </section>`;
   }).join('');
-  const dateVal = (() => { const d = toDate(w.date); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); })();
+  const dateVal = dateInputValue(w.date);
   const vol = volumeOf(w);
-  const active = !w.finishedAt && !w.planned;
+  const active = L.isActiveWorkout(w);
+  const historical = !w.planned && !active;
   const next = active && lockNext(w);
   const total = w.exercises.reduce((n, e) => n + e.sets.length, 0);
-  const completed = w.exercises.reduce((n, e) => n + e.sets.filter((s) => s.isDone).length, 0);
+  const completed = w.exercises.reduce((n, e) => n + e.sets.filter((s) => markedSet(w, e, s)).length, 0);
   const details = `<div class="field"><label for="w-title">Название</label><input id="w-title" data-win="title" value="${esc(w.title)}"></div>
-    <div class="grid2 dt"><div class="field"><label for="w-date">Дата и время</label><input id="w-date" type="datetime-local" data-win="date" value="${dateVal}"></div>
+    <div class="grid2 dt"><div class="field"><label for="w-date">Дата и время</label><input id="w-date" type="datetime-local" data-win="date" value="${dateVal}" min="${WORKOUT_MIN_DATE}T00:00" max="${workoutMaxDate(w)}T23:59" aria-describedby="w-date-error"><p class="small muted" role="status" id="w-date-error" hidden></p></div>
     <div class="field"><label for="w-dur">Минут</label><input id="w-dur" inputmode="numeric" data-win="durationMinutes" value="${w.durationMinutes ?? ''}" placeholder="—"></div></div>`;
   return {
     title: w.title,
-    top: topBack('#diary', w.planned ? 'По плану' : 'Тренировка', w.finishedAt ? `<button class="text-btn" data-act="del-workout">Удалить</button>` : active ? `<button class="text-btn strong" data-act="finish">Готово</button>` : ''),
-    html: `${w.planned ? `<section class="card plan-card"><div><b>Запланирована на ${esc(fmtDay(w.date))}, ${esc(toDate(w.date).toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' }))}</b>
-          <div class="small muted">${w.exercises.length ? `Займёт ${estText(estWorkout(w))}. ` : ''}Время можно поменять ниже. Напоминание придёт из календаря iPhone.</div></div>
+    top: topBack(historical ? '#diary-history' : '#diary', w.planned ? 'По плану' : 'Тренировка', historical ? `<button class="text-btn" data-act="del-workout">Удалить</button>` : active ? `<button class="text-btn strong" data-act="finish">Готово</button>` : ''),
+    html: `${w.planned ? `<section class="card plan-card"><div><b id="workout-plan-date">${esc(planDateText(w.date))}</b>
+          <div class="small muted">${w.exercises.length ? `Займёт ${estText(estWorkout(w))}. ` : ''}Время можно поменять в деталях. Напоминание можно добавить в системный календарь.</div></div>
           <div class="grid2"><button class="btn" data-act="w-start">${icon.play} Начать сейчас</button><button class="btn secondary" data-act="w-remind">${icon.bell} Напомнить</button></div></section>`
-        : cloudConfig && active && !w.startedAt ? '<section class="card"><button class="btn block" data-act="w-start">Запустить таймер тренировки</button></section>' : ''}
+        : ''}
       <section class="card workout-overview">
-        <div class="workout-summary"><div><h2 id="workout-title">${esc(w.title)}</h2><p>${esc(fmtDay(w.date))}</p></div>
+        <div class="workout-summary"><div><h2 id="workout-title">${esc(w.title)}</h2><p id="workout-day">${esc(fmtDay(w.date))}</p></div>
           ${active && w.startedAt ? `<span class="workout-elapsed">${icon.clock}<b id="w-clock" class="num" aria-label="Время тренировки">${clockText(w)}</b></span>` : ''}</div>
         ${active && total ? `<div class="workout-progress"><label for="workout-progress">Выполнено ${completed} из ${total} подходов</label>
           <progress id="workout-progress" value="${completed}" max="${total}"></progress>
@@ -1409,7 +1510,7 @@ function viewWorkout(id) {
       <button class="btn secondary block" data-act="add-exercise">${icon.plus} Добавить упражнение</button>
       <section class="card"><div class="field"><label for="w-note">Заметка</label><textarea id="w-note" data-win="note" placeholder="Самочувствие, что поменять в следующий раз">${esc(w.note)}</textarea></div></section>
       ${active && w.startedAt ? lockCard(w) : ''}
-      ${w.finishedAt ? `<p class="small muted" style="text-align:center">Завершена ${fmtDay(w.finishedAt)}${vol ? `, тоннаж ${tonnage(vol)}` : ''}</p>` : `${active ? `<button class="btn block" data-act="finish">${icon.check} Завершить тренировку</button>` : ''}<button class="btn danger block" data-act="del-workout">Удалить тренировку</button>`}`,
+      ${historical ? `<p class="small muted" style="text-align:center">${completedWorkout(w) ? `Завершена ${fmtDay(w.finishedAt || w.date)}${vol ? `, тоннаж ${tonnage(vol)}` : ''}` : 'Сохранена без выполнения'}</p>` : `${active ? `<button class="btn block" data-act="finish">${icon.check} Завершить тренировку</button>` : ''}<button class="btn danger block" data-act="del-workout">Удалить тренировку</button>`}`,
   };
 }
 
@@ -1649,7 +1750,7 @@ function exerciseMenu(ei) {
       if (m === 'replace') {
         exercisePicker((name) => {
           if (e.name === name) return;
-          const replace = () => { e.name = name; e.sets = setsFromPrevious(name, w.date, w.id); save(); render(); };
+          const replace = () => { e.name = name; e.sets = setsFromPrevious(name, w.date, w.id, w.programID); save(); render(); };
           if (e.sets.some((s) => s.isDone)) confirmSheet('Заменить упражнение?', 'Выполненные подходы этого упражнения будут удалены.', 'Заменить', replace);
           else replace();
         }, 'Заменить на');
@@ -1667,8 +1768,9 @@ function exerciseMenu(ei) {
 // ───────── Таймер отдыха ─────────
 let timerTick = null;
 let audioCtx = null;
-function startTimer(seconds) {
-  ui.timer = { endsAt: Date.now() + seconds * 1000, notified: false, total: seconds };
+const restTimeLeft = (timer) => timer.pausedLeft ?? (timer.endsAt - Date.now());
+function startTimer(seconds, workoutId, set) {
+  ui.timer = { workoutId, set, endsAt: Date.now() + seconds * 1000, notified: false, total: seconds };
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* без звука */ }
   clearInterval(timerTick);
   timerTick = setInterval(drawTimer, 250);
@@ -1690,7 +1792,8 @@ function drawTimer() {
     clearInterval(timerTick);
     return;
   }
-  const left = Math.round((ui.timer.endsAt - Date.now()) / 1000);
+  const left = Math.ceil(restTimeLeft(ui.timer) / 1000);
+  const paused = ui.timer.pausedLeft != null;
   if (left <= 0 && !ui.timer.notified) { ui.timer.notified = true; beep(); navigator.vibrate?.([200, 100, 200]); lockUpdate(); }
   if (left < -60) { ui.timer = null; drawTimer(); return; }
   const a = Math.abs(left);
@@ -1700,9 +1803,17 @@ function drawTimer() {
   if (!el.firstChild) el.innerHTML = `<div class="inner"><span class="time" role="timer"></span><span class="grow" role="status"></span>
     <button data-act="timer-add" data-v="-15" aria-label="Вычесть 15 секунд">−15</button>
     <button data-act="timer-add" data-v="15" aria-label="Добавить 15 секунд">+15</button>
-    <button data-act="timer-stop" aria-label="Остановить таймер">${icon.x}</button></div>`;
+    <button data-act="timer-pause" aria-label="Пауза">${icon.pause}</button>
+    <button data-act="timer-stop" aria-label="Остановить таймер" title="Сбросить таймер">${icon.x}</button></div>`;
   const time = `${left < 0 ? '+' : ''}${Math.floor(a / 60)}:${String(a % 60).padStart(2, '0')}`;
-  const status = left > 0 ? 'Отдых' : 'Пора на подход';
+  const status = paused ? 'На паузе' : left > 0 ? 'Отдых' : 'Пора на подход';
+  const toggle = $('[data-act="timer-pause"]', el);
+  const toggleLabel = paused ? 'Продолжить отдых' : 'Пауза';
+  if (toggle.getAttribute('aria-label') !== toggleLabel) {
+    toggle.setAttribute('aria-label', toggleLabel);
+    toggle.innerHTML = paused ? icon.play : icon.pause;
+  }
+  toggle.disabled = left <= 0 && !paused;
   if ($('.time', el).textContent !== time) $('.time', el).textContent = time;
   if ($('.grow', el).textContent !== status) $('.grow', el).textContent = status;
 }
@@ -1713,13 +1824,13 @@ function drawTimer() {
 // ⏭ отмечает подход и запускает отдых, ⏮ отменяет последнюю отметку, пауза ставит режим на паузу.
 const lock = { id: null, audio: null, marked: [], paused: false };
 const lockSupported = () => 'mediaSession' in navigator;
-const lockWorkout = () => (lock.id ? state.workouts.find((x) => x.id === lock.id && !x.finishedAt) : null);
+const lockWorkout = () => (lock.id ? state.workouts.find((x) => x.id === lock.id && L.isActiveWorkout(x)) : null);
 
 /** Следующий неотмеченный подход по порядку (разминочные тоже). */
 function lockNext(w) {
   for (let ei = 0; ei < w.exercises.length; ei++) {
     const sets = w.exercises[ei].sets;
-    for (let si = 0; si < sets.length; si++) if (!sets[si].isDone) return { ei, si };
+    for (let si = 0; si < sets.length; si++) if (!markedSet(w, w.exercises[ei], sets[si])) return { ei, si };
   }
   return null;
 }
@@ -1739,7 +1850,7 @@ function lockUpdate() {
   if (!w) { lockStop(); return; }
   const ms = navigator.mediaSession;
   const nx = lockNext(w);
-  const resting = ui.timer && ui.timer.endsAt > Date.now();
+  const resting = ui.timer?.workoutId === w.id && restTimeLeft(ui.timer) > 0;
   let title, artist;
   if (!nx) { title = 'Все подходы отмечены'; artist = 'Открой «Форму» и заверши тренировку'; }
   else {
@@ -1752,7 +1863,7 @@ function lockUpdate() {
       artwork: [{ src: 'icon-512.png', sizes: '512x512', type: 'image/png' }, { src: 'icon-192.png', sizes: '192x192', type: 'image/png' }] });
     ms.playbackState = lock.paused ? 'paused' : 'playing';
     // Полоска на экране блокировки показывает, сколько отдыха прошло.
-    if (resting && ui.timer.total) ms.setPositionState?.({ duration: ui.timer.total, position: Math.min(ui.timer.total, Math.max(0, ui.timer.total - (ui.timer.endsAt - Date.now()) / 1000)), playbackRate: 1 });
+    if (resting && ui.timer.total && ui.timer.pausedLeft == null) ms.setPositionState?.({ duration: ui.timer.total, position: Math.min(ui.timer.total, Math.max(0, ui.timer.total - restTimeLeft(ui.timer) / 1000)), playbackRate: 1 });
     else ms.setPositionState?.();
   } catch { /* старый Safari: без полоски */ }
 }
@@ -1761,12 +1872,9 @@ function lockMark() {
   const nx = w && lockNext(w);
   if (!nx) { lockUpdate(); return; }
   const S = w.exercises[nx.ei].sets[nx.si];
-  S.isDone = true;
-  if (w.planned) { delete w.planned; if (dayKeyOf(w.date) === dayKeyOf(new Date())) { w.date = new Date().toISOString(); w.startedAt = w.date; } }
+  if (!markWorkoutRow(w, nx.ei, nx.si)) return;
   lock.marked.push(S);
-  save();
   if (currentWorkout()?.id === w.id) render();
-  if (!S.isWarmup) startTimer(state.settings.restSeconds || 120); else { ui.timer = null; drawTimer(); }
   lockUpdate();
 }
 function lockUndo() {
@@ -1780,7 +1888,7 @@ function lockUndo() {
   S.isDone = false;
   save();
   if (currentWorkout()?.id === w.id) render();
-  ui.timer = null; drawTimer();
+  if (ui.timer?.set === S) { ui.timer = null; drawTimer(); }
   lockUpdate();
 }
 function lockStart(w) {
@@ -2003,7 +2111,7 @@ function tone(freq = 880, len = 0.15) {
 
 function startPlayer(id) {
   const plan = planById(id);
-  if (!plan || !plan.items.length) return;
+  if (!plan || !plan.items.length || resumeWorkout()) return;
   try { audioCtx ||= new (window.AudioContext || window.webkitAudioContext)(); audioCtx.resume?.(); } catch { /* без звука */ }
   Object.assign(player, { plan, steps: homeSteps(plan), savedId: null, done: null, i: 0, paused: false, startedAt: Date.now(), lastBeep: null, drawnStep: -1 });
   player.el = document.createElement('div');
@@ -2150,6 +2258,7 @@ function closePlayer() {
 }
 
 function finishPlayer(completed) {
+  if (!player.el || player.savedId) return;
   clearInterval(player.tick);
   const done = player.steps.slice(0, completed ? player.steps.length : player.i).filter((x) => x.kind === 'work');
   if (!done.length) { closePlayer(); return; }
@@ -2172,13 +2281,22 @@ function finishPlayer(completed) {
 // ───────── Конструктор своих тренировок ─────────
 const stepper = (val, act, extra, label) => `<span class="stepper" role="group" aria-label="${esc(label)}"><button data-act="${act}" data-d="-1" ${extra} aria-label="Меньше">−</button><b class="tabular">${val}</b><button data-act="${act}" data-d="1" ${extra} aria-label="Больше">+</button></span>`;
 
+const workoutDrafts = () => cloudConfig ? cloud?.workoutDrafts() || {} : state.workoutDrafts || {};
+function storeWorkoutDraft(draft, remove = false) {
+  const drafts = { ...workoutDrafts() };
+  if (remove) delete drafts[draft.key];
+  else drafts[draft.key] = draft;
+  if (cloudConfig) cloud?.saveWorkoutDrafts(drafts);
+  else { state.workoutDrafts = drafts; save(); flush(); }
+}
+
 function viewBuild(arg) {
   const [kind = 'gym', ...rest] = (arg || 'gym').split('-');
   const id = rest.join('-');
   const back = kind === 'home' ? (id ? `#plan-${id}` : '#home') : '#diary';
   if (!ui.draft || ui.draft.key !== arg) {
     const existing = id ? (state.templates || []).find((t) => t.id === id) : null;
-    ui.draft = { key: arg, isNew: !existing, t: existing ? JSON.parse(JSON.stringify(existing)) : (kind === 'home'
+    ui.draft = workoutDrafts()[arg] || { key: arg, isNew: !existing, t: existing ? structuredClone(existing) : (kind === 'home'
       ? { id: L.uid(), kind: 'home', title: '', rounds: 3, rest: 20, roundRest: 60, items: [] }
       : { id: L.uid(), kind: 'gym', title: '', items: [] }) };
   }
@@ -2210,6 +2328,7 @@ function viewBuild(arg) {
       <section class="card b-list">${rows || `<p class="muted small" style="margin:0">Добавь упражнения в нужном порядке. ${home ? 'Для каждого задай время работы.' : 'Для каждого задай подходы и диапазон повторов: «Форма» будет прибавлять вес, когда доберёшь верх диапазона.'}</p>`}</section>
       <button class="btn secondary block" data-act="b-add">${icon.plus} Добавить упражнение</button>
       <button class="btn block" data-act="b-save">Сохранить</button>
+      <button class="btn secondary block" data-act="b-discard">Удалить черновик</button>
       ${ui.draft.isNew ? '' : '<button class="btn danger block" data-act="b-delete">Удалить тренировку</button>'}`,
   };
 }
@@ -2233,40 +2352,44 @@ function builderAct(act, el) {
         const prog = L.PROGRAMS.flatMap((p) => p.days.flatMap((x) => x.items)).find((x) => x.exercise === name);
         t.items.push({ exercise: name, sets: prog?.sets || 3, reps: prog?.reps ? [...prog.reps] : (groupOf(name) === 'core' ? [12, 20] : [8, 12]) });
       }
+      storeWorkoutDraft(d);
       render();
     });
     return;
   } else if (act === 'b-save') {
-    if (!t.title.trim()) t.title = t.kind === 'home' ? 'Моя тренировка дома' : 'Моя тренировка';
     if (!t.items.length) { toast('Добавь хотя бы одно упражнение'); return; }
-    const clean = L.cleanTemplate(t);
+    const clean = L.cleanTemplate({ ...t, title: t.title.trim() || (t.kind === 'home' ? 'Моя тренировка дома' : 'Моя тренировка') });
     state.templates ||= [];
     const k = state.templates.findIndex((x) => x.id === clean.id);
     if (k >= 0) state.templates[k] = clean; else state.templates.push(clean);
-    save(); ui.draft = null;
+    storeWorkoutDraft(d, true); save(); ui.draft = null;
     toast('Тренировка сохранена');
     go(clean.kind === 'home' ? `plan-${clean.id}` : 'diary');
+    return;
+  } else if (act === 'b-discard') {
+    confirmSheet('Удалить черновик?', 'Правки в конструкторе будут удалены.', 'Удалить', () => {
+      storeWorkoutDraft(d, true); ui.draft = null; render();
+    });
     return;
   } else if (act === 'b-delete') {
     confirmSheet('Удалить тренировку?', `«${t.title || 'Без названия'}» пропадёт из списка. Записи в дневнике останутся.`, 'Удалить', () => {
       state.templates = (state.templates || []).filter((x) => x.id !== t.id);
-      save(); ui.draft = null; go(t.kind === 'home' ? 'home' : 'diary');
+      storeWorkoutDraft(d, true); save(); ui.draft = null; go(t.kind === 'home' ? 'home' : 'diary');
     });
     return;
   }
+  storeWorkoutDraft(d);
   render();
 }
 
 function startTemplate(id) {
   const t = (state.templates || []).find((x) => x.id === id);
-  if (!t || !t.items.length) return;
+  if (!t || !t.items.length || resumeWorkout()) return;
   if (state.demo) clearDemo(false);
   const program = { id: `tpl:${t.id}`, title: t.title, days: [{ title: t.title, items: t.items }] };
-  const w = L.workoutFromProgram(program, 0, state.workouts, groupOf);
+  const w = L.workoutFromProgram(program, 0, doneWs(), groupOf);
   w.programDay = null;
-  state.workouts.push(w);
-  save();
-  go(`w-${w.id}`);
+  if (beginWorkout(w)) go(`w-${w.id}`);
 }
 
 // ───────── Советник ─────────
@@ -3034,6 +3157,10 @@ document.addEventListener('submit', (ev) => {
 document.addEventListener('change', ({ target }) => {
   if (target.id === 'food-meal') ui.foodMeal = target.value;
   if (target.id === 'food-day') { ui.foodDay = target.value; render(); $('#food-day')?.focus({ preventScroll: true }); }
+  if (target.id === 'w-date') {
+    const w = currentWorkout();
+    if (w) saveWorkoutDate(w, target);
+  }
 });
 
 // ───────── Настройки ─────────
@@ -3221,7 +3348,7 @@ function previewCloudImport(source) {
 function clearDemo(rerender = true) {
   const keep = { theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
     favorites: L.cleanFavorites(state.settings.favorites), activeProgram: rerender ? null : state.settings.activeProgram };
-  state = { ...L.emptyState(), aiChats: state.aiChats, machines: state.machines };
+  state = { ...L.emptyState(), aiChats: state.aiChats, machines: state.machines, workoutDrafts: state.workoutDrafts };
   state.settings = { ...state.settings, ...keep };
   save();
   if (rerender) render(); else toast('Примерные данные удалены, дальше всё твоё');
@@ -3293,7 +3420,7 @@ document.addEventListener('click', (ev) => {
         const demoNames = new Set(demo.exercises.map((exercise) => exercise.name.toLocaleLowerCase('ru')));
         demo.exercises.push(...gymExercises.filter((exercise) => !demoNames.has(exercise.name.toLocaleLowerCase('ru'))));
         state = { ...demo, settings: { ...demo.settings, theme: state.settings.theme, tourDone: state.settings.tourDone, restSeconds: state.settings.restSeconds,
-          favorites: L.cleanFavorites(state.settings.favorites) }, aiChats: state.aiChats, machines: state.machines };
+          favorites: L.cleanFavorites(state.settings.favorites) }, aiChats: state.aiChats, machines: state.machines, workoutDrafts: state.workoutDrafts };
       } save(); render(true); break;
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
     case 'erase': if (cloudConfig) break; confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;
@@ -3301,7 +3428,7 @@ document.addEventListener('click', (ev) => {
     case 'seg-mode': ui.segMode = el.dataset.m; render(); break;
     case 'measurement': measurementSheet(el.dataset.day); break;
     case 'weigh-in': weighInSheet(); break;
-    case 'new-workout': closeSheet(); newWorkout(null, 0, el.dataset.day || null); break;
+    case 'new-workout': closeSheet(); newWorkout(); break;
     case 'plan-day': planDay(el.dataset.day, el.dataset.kind, el.dataset.id); break;
     case 'gym-find': gymFind(); break;
     case 'gym-sync': syncGymBase(true); break;
@@ -3320,10 +3447,12 @@ document.addEventListener('click', (ev) => {
     case 'gym-manual': machineSheet({ name: '', exercise: '', group: 'other', settings: '', photo: null }, { isNew: true }); break;
     case 'gym-open': { ev.preventDefault(); const m = machines().find((x) => x.id === el.dataset.id); if (m) machineSheet(m); break; }
     case 'repeat-last': {
-      const last = workoutsSorted()[0];
+      const last = latestCompletedWorkout();
+      if (!last || resumeWorkout()) break;
       if (state.demo) clearDemo(false);
-      const nw = { id: L.uid(), date: new Date().toISOString(), title: last.title, note: '', durationMinutes: null, programID: null, programDay: null, finishedAt: null, exercises: last.exercises.map((e) => ({ name: e.name, sets: e.sets.map((s) => ({ ...s, isDone: false })) })) };
-      state.workouts.push(nw); save(); go(`w-${nw.id}`); break;
+      const nw = repeatWorkout(last);
+      if (beginWorkout(nw)) go(`w-${nw.id}`);
+      break;
     }
     case 'start-program': newWorkout(L.programById(state.settings.activeProgram), +el.dataset.day); break;
     case 'set-program': state.settings.activeProgram = el.dataset.id || null; save(); go('diary'); break;
@@ -3350,7 +3479,7 @@ document.addEventListener('click', (ev) => {
       break;
     }
     case 'add-exercise':
-      exercisePicker((name) => { w.exercises.push({ name, sets: setsFromPrevious(name, w.date, w.id) }); save(); render(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 0); });
+      exercisePicker((name) => { w.exercises.push({ name, sets: setsFromPrevious(name, w.date, w.id, w.programID) }); save(); render(); setTimeout(() => scrollTo(0, document.body.scrollHeight), 0); });
       break;
     case 'ex-menu': exerciseMenu(+el.dataset.e); break;
     case 'next-set': {
@@ -3362,18 +3491,20 @@ document.addEventListener('click', (ev) => {
     case 'exercise-info': exerciseInfo(el.dataset.name, el.dataset.machine); break;
     case 'new-exercise': exercisePicker((name) => exerciseInfo(name), 'Своё упражнение'); break;
     case 'apply-sug': {
-      const prev = L.previousEntry(doneWs(), E.name, w.date, w.id);
+      const prev = previousWorkoutEntry(w, E.name);
       const sug = prev && L.suggest(prev.e.sets, E.name, groupOf(E.name), rangeFor(w, E.name));
       if (sug) { E.sets = sug.sets.map((s) => ({ ...s, isDone: false })); save(); render(); }
       break;
     }
     case 'toggle-warm': S.isWarmup = !S.isWarmup; save(); render(); break;
     case 'toggle-done':
-      S.isDone = !S.isDone;
-      if (S.isDone && w.planned) { delete w.planned; if (dayKeyOf(w.date) === dayKeyOf(new Date())) { w.date = new Date().toISOString(); w.startedAt = w.date; } }
-      save(); render();
+      if (markedSet(w, E, S)) {
+        S.isDone = false;
+        if (ui.timer?.set === S) { ui.timer = null; drawTimer(); }
+        save();
+      } else if (!markWorkoutRow(w, +el.dataset.e, +el.dataset.s)) break;
+      render();
       document.querySelector(`[data-act="toggle-done"][data-e="${el.dataset.e}"][data-s="${el.dataset.s}"]`)?.focus({ preventScroll: true });
-      if (S.isDone) startTimer(state.settings.restSeconds || 120);
       lockUpdate();
       break;
     case 'lock-on': lockStart(w); break;
@@ -3384,12 +3515,7 @@ document.addEventListener('click', (ev) => {
     case 'finish': finishWorkout(w); break;
     case 'w-start': {
       const workout = w || state.workouts.find((item) => item.id === el.dataset.id && item.planned);
-      if (!workout) break;
-      const now = new Date().toISOString();
-      if (workout.planned) workout.date = now;
-      delete workout.planned;
-      workout.startedAt = now;
-      save();
+      if (!workout || !beginWorkout(workout)) break;
       if (w) render(); else go(`w-${workout.id}`);
       toast('Тренировка началась');
       break;
@@ -3397,9 +3523,31 @@ document.addEventListener('click', (ev) => {
     case 'w-remind': remindWorkout(w); break;
     case 'remind-id': { const rw = state.workouts.find((x) => x.id === el.dataset.id); if (rw) remindWorkout(rw); break; }
     case 'del-workout':
-      confirmSheet('Удалить тренировку?', `«${w.title}» от ${fmtDay(w.date)} удалится вместе со всеми подходами.`, 'Удалить', () => { state.workouts = state.workouts.filter((x) => x.id !== w.id); if (lock.id === w.id) lockStop(); save(); go('diary'); });
+      confirmSheet('Удалить тренировку?', `«${w.title}» от ${fmtDay(w.date)} удалится вместе со всеми подходами.`, 'Удалить', () => {
+        state.workouts = state.workouts.filter((x) => x.id !== w.id);
+        if (ui.timer?.workoutId === w.id) { ui.timer = null; drawTimer(); }
+        if (lock.id === w.id) lockStop();
+        save(); go('diary');
+      });
       break;
-    case 'timer-add': if (ui.timer) { ui.timer.endsAt += +el.dataset.v * 1000; ui.timer.notified = false; drawTimer(); lockUpdate(); } break;
+    case 'timer-add': {
+      if (!ui.timer) break;
+      const adjustment = +el.dataset.v * 1000;
+      if (ui.timer.pausedLeft != null) ui.timer.pausedLeft = Math.max(0, ui.timer.pausedLeft + adjustment);
+      else ui.timer.endsAt = Date.now() + Math.max(0, restTimeLeft(ui.timer) + adjustment);
+      ui.timer.total = Math.max(1, ui.timer.total + adjustment / 1000);
+      if (restTimeLeft(ui.timer) > 0) ui.timer.notified = false;
+      drawTimer(); lockUpdate();
+      break;
+    }
+    case 'timer-pause':
+      if (!ui.timer) break;
+      if (ui.timer.pausedLeft != null) {
+        ui.timer.endsAt = Date.now() + ui.timer.pausedLeft;
+        delete ui.timer.pausedLeft;
+      } else ui.timer.pausedLeft = Math.max(0, restTimeLeft(ui.timer));
+      drawTimer(); lockUpdate();
+      break;
     case 'timer-stop':
       ui.timer = null; drawTimer(); lockUpdate();
       ($('[data-act="next-set"]') || $('#view'))?.focus({ preventScroll: true });
@@ -3431,7 +3579,7 @@ document.addEventListener('click', (ev) => {
         AI.removeLegacyKey(); render(); toast('Локальный ключ удалён');
       });
       break;
-    case 'b-sec': case 'b-sets': case 'b-rounds': case 'b-rest': case 'b-rrest': case 'b-del': case 'b-up': case 'b-add': case 'b-save': case 'b-delete':
+    case 'b-sec': case 'b-sets': case 'b-rounds': case 'b-rest': case 'b-rrest': case 'b-del': case 'b-up': case 'b-add': case 'b-save': case 'b-discard': case 'b-delete':
       builderAct(act, el); break;
     default: break;
   }
@@ -3459,17 +3607,26 @@ document.addEventListener('input', (ev) => {
       const it = t.items[+el.dataset.i];
       if (it && v != null && v >= 1 && v <= 100) it.reps[el.dataset.b === 'lo' ? 0 : 1] = Math.round(v);
     }
+    storeWorkoutDraft(ui.draft);
     return;
   }
   const w = currentWorkout();
   if (!w) return;
   if (el.dataset.in) {
-    const S = w.exercises[+el.dataset.e]?.sets[+el.dataset.s];
+    const exercise = w.exercises[+el.dataset.e];
+    const S = exercise?.sets[+el.dataset.s];
     if (!S) return;
-    const v = parseNum(el.value);
-    if (el.dataset.in === 'weight') S.weight = v != null && v >= 0 && v <= 1000 ? v : 0;
-    else if (el.dataset.in === 'level') { if (v != null && v > 0 && v <= 100) S.level = Math.round(v * 10) / 10; else delete S.level; }
-    else S.reps = v != null && v >= 0 && v <= 1000 ? Math.round(v) : 0;
+    const field = el.dataset.in;
+    const clean = el.value.trim().replace(/\s/g, '');
+    const v = parseNum(clean);
+    if (!/^\d*(?:[.,]\d*)?$/.test(clean) || v == null || v > (field === 'level' ? 100 : 1000) ||
+        (field === 'reps' && setGroup(w, exercise) !== 'cardio' && !Number.isInteger(v))) {
+      el.setAttribute('aria-invalid', 'true');
+      return;
+    }
+    el.removeAttribute('aria-invalid');
+    if (field === 'level') { if (v > 0) S.level = Math.round(v * 10) / 10; else delete S.level; }
+    else S[field] = v;
     save();
     const stats = $('#w-stats');
     if (stats) stats.innerHTML = workoutStats(w).map((s) => `<span>${s}</span>`).join('');
@@ -3481,7 +3638,7 @@ document.addEventListener('input', (ev) => {
       $('#workout-title').textContent = w.title;
     }
     else if (k === 'note') w.note = el.value.slice(0, 2000);
-    else if (k === 'date') { const d = new Date(el.value); if (!Number.isNaN(+d)) w.date = d.toISOString(); }
+    else if (k === 'date') return;
     else if (k === 'durationMinutes') { const v = parseNum(el.value); w.durationMinutes = v != null && v > 0 && v <= 1440 ? Math.round(v) : null; }
     save();
   }
@@ -3633,6 +3790,7 @@ async function startCloud() {
       closeSheet();
       resetAIFromState();
       state = L.emptyState();
+      ui.draft = null;
       $('.tabbar').hidden = true;
       $('#tabs').replaceChildren();
       ui.timer = null; drawTimer();
@@ -3649,6 +3807,7 @@ async function startCloud() {
     },
     expired() {
       closeSheet();
+      ui.draft = null;
       $('#app').inert = true;
       $('.tabbar').hidden = true;
       ui.timer = null; drawTimer();

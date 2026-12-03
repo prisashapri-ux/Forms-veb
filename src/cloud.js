@@ -80,12 +80,13 @@ export function openCloud(config, status) {
       const journal = newJournal(jar.journal);
       const account = {
         user: { id: data.user.id, email: data.user.email }, unlock, journal, media: jar.media || {},
+        workoutDrafts: jar.workoutDrafts || {},
         view: null, seenRevisions: new Map(), writes: Promise.resolve(true), timer: null, running: false, queued: false,
         persist() {
           // Encode synchronously before enqueuing so later edits cannot change this write.
           const json = JSON.stringify({
             journal: { cursor: journal.cursor, remote: [...journal.remote], pending: [...journal.pending] },
-            media: account.media,
+            media: account.media, workoutDrafts: account.workoutDrafts,
           });
           account.writes = account.writes.catch(() => false).then(async () => {
             try {
@@ -305,6 +306,12 @@ export function openCloud(config, status) {
     signIn, sendRecovery, beginRecovery, beginInvite, finishPasswordSetup, cancelPasswordSetup,
     deleteAccount, stop, save, requestSync, refreshView,
     user: () => current?.user,
+    workoutDrafts: () => current?.workoutDrafts || {},
+    saveWorkoutDrafts(drafts) {
+      if (!current || stopping) return;
+      current.workoutDrafts = drafts;
+      return current.persist();
+    },
     flush: () => current?.invalid ? Promise.resolve(false) : current?.writes || Promise.resolve(true),
     conflicts: () => current ? [...current.journal.pending].filter(([, entry]) => entry.conflict).map(([id, local]) =>
       ({ id, local, remote: current.journal.remote.get(id) })) : [],
