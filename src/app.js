@@ -16,6 +16,7 @@ import { parseRoute, TAB_OF } from './navigation.js';
 import cloudConfig from './cloud-config.js';
 import { backupLimit, project, readStableBackup } from './sync.js';
 import { decryptBackup, encryptBackup } from './vault.js';
+import { activityKind, activityLabels, activitySets, activitySummary, exerciseHistory } from './analytics.js';
 
 Object.assign(CATALOG, HOME_CATALOG, PULLUP_CATALOG);
 
@@ -2052,6 +2053,17 @@ function resetAIFromState() {
 }
 const aiCurrent = () => aiChats().find((c) => c.id === aiState.id) || null;
 
+function aiDiaryPlan() {
+  const program = L.programById(state.settings.activeProgram);
+  const today = dayKey(new Date());
+  const planned = workoutsSorted().filter((w) => w.planned && !w.finishedAt && dayKeyOf(w.date) >= today).at(-1);
+  return `<section class="premium-card premium-panel"><h2>План из дневника</h2>
+    ${program ? premiumLine('gym', esc(program.title), 'Выбранная программа', '#diary-program') : ''}
+    ${planned ? premiumLine('cal', esc(planned.title), esc(dayLabel(dayKeyOf(planned.date))), `#w-${esc(planned.id)}`)
+      : premiumLine('cal', 'Ближайших записей нет', 'Открыть календарь', '#calendar')}
+    ${premiumLine('chart', 'Советник', 'Рекомендации по данным дневника', '#advisor')}</section>`;
+}
+
 function viewAI() {
   const hasKey = !!AI.available();
   const chat = aiCurrent();
@@ -2090,7 +2102,7 @@ ${esc(aiPlannedNow())}</pre></details>` : ''}</div>`;
     ...premiumHeader('ИИ-тренер'), cls: 'premium-screen ai-view',
     html: `<div class="premium-row"><button class="premium-secondary" data-act="ai-history">История</button>
       <button class="premium-secondary" data-act="ai-new" ${aiState.busy ? 'disabled' : ''}>+ Новый чат</button></div>
-      <div class="premium-chat" aria-live="polite">${body}</div><h3 class="premium-section">Быстрые действия</h3>
+      ${!inChat ? aiDiaryPlan() : ''}<div class="premium-chat" aria-live="polite">${body}</div><h3 class="premium-section">Быстрые действия</h3>
       <div class="premium-tilegrid">${premiumTile('gym', 'Тренажёр', 'Распознать по фото', null, `data-act="${hasKey ? 'ai-photo' : 'ai-key'}" ${aiState.busy ? 'disabled' : ''}`)}
       ${AI_SUGGEST.slice(0, 3).map(([title, description, , symbol], i) => premiumTile(symbol, title, description, null,
         `data-act="${action}" data-i="${i}" ${aiState.busy ? 'disabled' : ''}`)).join('')}</div>
@@ -2103,9 +2115,12 @@ ${esc(aiPlannedNow())}</pre></details>` : ''}</div>`;
 /** Карточка упражнения из ответа ИИ: добавить в список и в тренировку. */
 /** День для тренировки из ответа ИИ: его дата, но не в прошлом; без даты — следующие дни по порядку. */
 function aiPlanDay(wk, j) {
-  const today = dayKeyOf(new Date());
+  const now = new Date();
+  const today = dayKeyOf(now);
   if (wk.date && wk.date >= today) return wk.date;
-  return wk.date ? today : dayKeyOf(new Date(Date.now() + (j + 1) * 864e5));
+  if (wk.date) return today;
+  now.setDate(now.getDate() + j + 1);
+  return dayKeyOf(now);
 }
 const dayLabel = (k) => { const t = new Date(`${k}T12:00:00`).toLocaleDateString('ru-RU', { weekday: 'short', day: 'numeric', month: 'long' }); return t[0].toUpperCase() + t.slice(1); };
 
@@ -2121,8 +2136,10 @@ function aiPlanCards(workouts, m, i) {
       <ol>${wk.exercises.map((x) => `<li>${esc(x.name)} <span class="muted">${x.sets}×${x.reps[0] === x.reps[1] ? x.reps[0] : `${x.reps[0]}–${x.reps[1]}`}${x.weight ? ` · ${num(x.weight, 1)} кг` : ''}</span></li>`).join('')}</ol>
       ${w ? `<div class="btns"><a class="btn small" href="#w-${w.id}">${icon.check} В календаре · открыть</a><button class="btn small ghost" data-act="remind-id" data-id="${w.id}">${icon.bell} Напомнить</button></div>` : `<button class="btn small" data-act="ai-plan" data-i="${i}" data-j="${j}">${icon.calendar} В календарь на ${esc(dayLabel(k))}</button>`}</div>`;
   }).join('');
-  const left = workouts.filter((wk, j) => (wk.replace ? !m.applied?.[j] && aiTarget(wk) : !saved(j))).length;
-  return `${cards}${workouts.length > 1 && left > 1 ? `<button class="btn block" data-act="ai-plan-all" data-i="${i}">${icon.plus} ${workouts.some((wk) => wk.replace) ? `Применить все изменения (${left})` : `Сохранить все ${left} в календарь`}</button>` : ''}`;
+  const pending = workouts.filter((wk, j) => (wk.replace ? !m.applied?.[j] && aiTarget(wk) : !saved(j)));
+  const targets = pending.filter((wk) => wk.replace).map((wk) => wk.replace);
+  return `${cards}${pending.length > 1 && targets.length === new Set(targets).size
+    ? `<button class="btn block" data-act="ai-plan-all" data-i="${i}">${icon.plus} Проверить все предложения (${pending.length})</button>` : ''}`;
 }
 
 /** Запланированная тренировка, которую ИИ предлагает изменить. */
@@ -2144,11 +2161,11 @@ function aiEditCard(wk, m, i, j) {
     <button class="btn small" data-act="ai-plan" data-i="${i}" data-j="${j}">${icon.check} Изменить в календаре</button></div>`;
 }
 /** Применяет изменение от ИИ к запланированной тренировке. */
-function applyPlanEdit(wk, j) {
+function applyPlanEdit(wk, day) {
   const w = aiTarget(wk);
   if (!w) return null;
   if (wk.remove) { state.workouts = state.workouts.filter((q) => q !== w); return 'убрана'; }
-  if (wk.date) { const k = aiPlanDay(wk, j); const [y, mo, d] = k.split('-').map(Number); const at = toDate(w.date); at.setFullYear(y, mo - 1, d); w.date = at.toISOString(); }
+  if (wk.date) { const [y, mo, d] = day.split('-').map(Number); const at = toDate(w.date); at.setFullYear(y, mo - 1, d); w.date = at.toISOString(); }
   if (wk.title) w.title = wk.title;
   w.exercises = wk.exercises.map((x) => ({ name: aiEnsureExercise(x), sets: Array.from({ length: x.sets }, () => ({ weight: x.weight, reps: x.reps[0], isWarmup: false, isDone: false })) }));
   return 'изменена';
@@ -2164,6 +2181,56 @@ function savePlanned(k, title, exercises) {
     exercises: exercises.map((x) => ({ name: aiEnsureExercise(x), sets: Array.from({ length: x.sets }, () => ({ weight: x.weight, reps: x.reps[0], isWarmup: false, isDone: false })) })) };
   state.workouts.push(w);
   return w;
+}
+
+function reviewAIPlan(m, proposals, indices) {
+  const changes = indices.flatMap((j) => {
+    const proposal = proposals[j];
+    if (!proposal) return [];
+    if (proposal.replace) {
+      const target = aiTarget(proposal);
+      if (!target || m.applied?.[j]) return [];
+      return [{ j, proposal, target, snapshot: JSON.stringify(target), day: proposal.date ? aiPlanDay(proposal, j) : dayKeyOf(target.date) }];
+    }
+    if (m.planned?.[j] && state.workouts.some((workout) => workout.id === m.planned[j])) return [];
+    return [{ j, proposal, target: null, day: aiPlanDay(proposal, j) }];
+  });
+  if (!changes.length) { toast('Доступных изменений нет'); return; }
+  const targets = changes.filter(({ target }) => target).map(({ target }) => target.id);
+  if (targets.length !== new Set(targets).size) { toast('Проверь предложения по одной тренировке отдельно'); return; }
+  openSheet({
+    title: 'Проверить изменения календаря',
+    right: 'Подтвердить',
+    body: `<div class="card list">${changes.map(({ proposal, target, day }) => `<div class="item"><div class="grow">
+      <b>${esc(proposal.title || target?.title)}</b>
+      ${target ? `<div class="sub">Было: ${esc(dayLabel(dayKeyOf(target.date)))} · ${esc(target.title)}</div>` : ''}
+      <div class="sub">${proposal.remove ? 'Удаление запланированной тренировки' : `Будет: ${esc(dayLabel(day))} · ${proposal.exercises.length} упр.`}</div>
+      ${proposal.remove ? '' : `<ul class="small">${proposal.exercises.map((x) => `<li>${exLine(x)}</li>`).join('')}</ul>`}
+      </div></div>`).join('')}</div>`,
+    onRight: async () => {
+      closeSheet();
+      if (changes.some(({ j, proposal, target, snapshot }) => target
+        ? m.applied?.[j] || JSON.stringify(aiTarget(proposal)) !== snapshot
+        : m.planned?.[j] && state.workouts.some((w) => w.id === m.planned[j]))) {
+        render();
+        toast('План уже изменился. Проверь предложения ещё раз.');
+        return;
+      }
+      for (const { j, proposal, day } of changes) {
+        if (proposal.replace) {
+          applyPlanEdit(proposal, day);
+          m.applied = { ...m.applied, [j]: true };
+        } else {
+          const w = savePlanned(day, proposal.title, proposal.exercises);
+          m.planned = { ...m.planned, [j]: w.id };
+        }
+      }
+      saveAIChats();
+      const saved = await flush();
+      render();
+      toast(saved ? 'Календарь сохранён' : 'Изменения в текущем сеансе. Сохранение не подтверждено.');
+    },
+  });
 }
 
 function aiExCard(x, m, i, k) {
@@ -2330,6 +2397,7 @@ function aiAct(act, el) {
     if (wasDemo) clearDemo(false);
     const name = aiEnsureExercise(r.x);
     const w = addToWorkout(name, Array.from({ length: r.x.sets }, () => ({ weight: r.x.weight, reps: r.x.reps[0], isWarmup: false, isDone: false })));
+    if (!w) return;
     r.m.added = { ...r.m.added, [r.x.name]: w.id };
     saveAIChats(); render();
     if (!wasDemo) toast('Добавлено в тренировку');
@@ -2339,20 +2407,7 @@ function aiAct(act, el) {
     if (!m) return;
     const { workouts } = AI.parseExercises(m.text);
     const js = act === 'ai-plan' ? [+el.dataset.j] : workouts.map((_, j) => j);
-    const days = [];
-    let edits = 0;
-    for (const j of js) {
-      const wk = workouts[j];
-      if (wk?.replace) { if (!m.applied?.[j] && applyPlanEdit(wk, j)) { m.applied = { ...m.applied, [j]: true }; edits++; } continue; }
-      if (!wk || (m.planned?.[j] && state.workouts.some((w) => w.id === m.planned[j]))) continue;
-      const k = aiPlanDay(wk, j);
-      const w = savePlanned(k, wk.title, wk.exercises);
-      m.planned = { ...m.planned, [j]: w.id };
-      days.push(dayLabel(k));
-    }
-    saveAIChats(); render();
-    if (days.length) toast(days.length === 1 ? `Сохранено в календарь: ${days[0]}` : `Сохранено в календарь: ${days.length} тренировки`);
-    if (edits) toast(edits === 1 ? 'Календарь обновлён' : `Календарь обновлён: ${edits} изменения`);
+    reviewAIPlan(m, workouts, js);
   }
   else if (act === 'ai-ex-gym') {
     const r = aiExFrom(el);
@@ -2379,11 +2434,78 @@ function viewAdvisor() {
 }
 
 // ───────── Аналитика ─────────
+const analyticsFilter = { query: '', kind: '', group: '', machine: '', back: '#analytics', detail: '', metric: '' };
+const searchKey = (s) => String(s).normalize('NFC').toLocaleLowerCase('ru').replaceAll('ё', 'е').trim();
+const analyticsWorkouts = () => state.workouts.filter((w) => L.isCompletedWorkout(w, groupOf) && toDate(w.date).getFullYear() >= 1900);
+
+function historyRowValue(row, kind) {
+  if (kind === 'cardio') return [row.stats.minutes ? `${num(row.stats.minutes, 2)} мин` : '', row.stats.distance ? `${num(row.stats.distance, 2)} км` : ''].filter(Boolean).join(' · ');
+  if (kind === 'home') return `${num(row.stats.seconds, 0)} с работы`;
+  return row.stats.max > 0 ? `1ПМ ≈ ${num(row.stats.max, 1)} кг` : `${row.stats.reps} повт. · вес тела`;
+}
+
+function historyList(histories, records) {
+  const options = (items, current) => items.map(([key, title]) =>
+    `<option value="${esc(key)}"${key === current ? ' selected' : ''}>${esc(title)}</option>`).join('');
+  const equipment = machines().filter((machine) => histories.some(({ name }) =>
+    machine.exercise === name || machine.exercises?.some((x) => x.name === name)));
+  if (!equipment.some((machine) => machine.id === analyticsFilter.machine)) analyticsFilter.machine = '';
+  const select = (key, title, items) => `<div class="field"><label for="history-${key}">${title}</label>
+    <select id="history-${key}" data-history-filter="${key}">${options([['', 'Все'], ...items], analyticsFilter[key])}</select></div>`;
+  return `<section class="card stack" id="history-list">
+    <h2>${records ? 'Результаты упражнений' : 'История упражнений'}</h2>
+    <div class="field"><label for="history-query">Найти в истории упражнений</label>
+      <input type="search" id="history-query" data-history-filter="query" value="${esc(analyticsFilter.query)}"></div>
+    ${select('kind', 'Тип активности', Object.entries(activityLabels))}
+    ${select('group', 'Группа мышц', Object.entries(L.GROUPS))}
+    ${equipment.length ? select('machine', 'Оборудование', equipment.map((m) => [m.id, m.name])) : ''}
+    <p class="muted small" id="history-empty" role="status" hidden>Нет упражнений по выбранным фильтрам.</p>
+    <div class="list thumbs">${histories.map(({ name, group, kind, rows }) => {
+      const metric = kind === 'strength' ? (rows.some((r) => r.stats.max > 0) ? 'max' : 'reps')
+        : kind === 'cardio' ? (rows.some((r) => r.stats.distance > 0) ? 'distance' : 'minutes') : 'seconds';
+      const best = records ? rows.reduce((a, b) => a.stats[metric] >= b.stats[metric] ? a : b) : rows.at(-1);
+      return `<a class="item" href="#ex-${encodeURIComponent(name)}" data-history-name="${esc(name)}" data-history-kind="${kind}" data-history-group="${esc(group)}">
+        ${thumb(name)}<span class="grow"><span class="title">${esc(name)}</span><span class="sub">${activityLabels[kind]} · ${historyRowValue(best, kind)}</span></span>${icon.chev}</a>`;
+    }).join('')}</div></section>`;
+}
+
+function bindHistoryFilters(records) {
+  const list = $('#history-list');
+  const rows = [...list.querySelectorAll('[data-history-name]')];
+  const refresh = () => {
+    const q = searchKey(analyticsFilter.query);
+    const equipment = machines().find((m) => m.id === analyticsFilter.machine);
+    const linked = equipment && new Set([equipment.exercise, ...(equipment.exercises || []).map((exercise) => exercise.name)]);
+    for (const row of rows) {
+      const { historyName: name, historyKind: kind, historyGroup: group } = row.dataset;
+      row.hidden = !searchKey(name).includes(q) || !!(analyticsFilter.kind && kind !== analyticsFilter.kind) ||
+        !!(analyticsFilter.group && group !== analyticsFilter.group) || !!(linked && !linked.has(name));
+    }
+    $('#history-empty', list).hidden = rows.some((row) => !row.hidden);
+  };
+  const update = (event) => {
+    const key = event.target.dataset.historyFilter;
+    if (!key) return;
+    analyticsFilter[key] = event.target.value;
+    refresh();
+  };
+  list.addEventListener('input', update);
+  list.addEventListener('change', update);
+  list.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-history-kind]');
+    if (!row) return;
+    analyticsFilter.back = records ? '#analytics-records' : '#analytics';
+    analyticsFilter.detail = row.dataset.historyKind;
+    analyticsFilter.metric = '';
+  });
+  refresh();
+}
+
 function viewAnalytics(section) {
   const records = section === 'records';
   const navigation = progressNav(records ? 'analytics-records' : 'analytics');
   const heading = records ? 'Рекорды' : 'Динамика';
-  const ws = recordedWs();
+  const ws = analyticsWorkouts();
   const now = new Date();
   const P = ui.period;
   const inRange = (w, a, b) => { const d = L.daysBetween(w.date, now); return d >= a && d < b; };
@@ -2397,18 +2519,32 @@ function viewAnalytics(section) {
   if (!ws.length) {
     return { ...premiumHeader('Прогресс'), title: heading, html: `${navigation}${demoBanner()}${tipsHtml}<section class="card empty"><div class="art">${icon.chart}</div><h2>Нечего считать</h2><p>Запиши пару тренировок в дневник, и здесь появятся тоннаж, нагрузка по группам мышц и прогресс по упражнениям.</p><a class="btn" href="#diary">В дневник</a></section>` };
   }
+  const histories = exerciseHistory(ws, groupOf);
+  const ordered = [...histories].sort((a, b) => records
+    ? a.name.localeCompare(b.name, 'ru')
+    : toDate(b.rows.at(-1).workout.date) - toDate(a.rows.at(-1).workout.date));
+  const history = historyList(ordered, records);
+  if (records) {
+    return { ...premiumHeader('Прогресс'), title: heading, html: `${navigation}${demoBanner()}${history}`, after: () => bindHistoryFilters(true) };
+  }
+  const cardio = (items) => activitySummary(items.flatMap((w) => w.exercises.flatMap((entry) =>
+    activityKind(w, groupOf(entry.name)) === 'cardio' ? activitySets(entry, 'cardio') : [])), 'cardio');
+  const c = cardio(cur), previousCardio = cardio(prev);
   // Недели.
   const ws0 = L.weekStart(now);
   const weeks = [];
-  for (let i = 11; i >= 0; i--) {
+  for (let i = Math.ceil(P / 7); i >= 0; i--) {
     const s = new Date(ws0); s.setDate(s.getDate() - 7 * i);
     const e = new Date(s); e.setDate(e.getDate() + 7);
-    const items = ws.filter((w) => { const d = toDate(w.date); return d >= s && d < e; });
+    const items = cur.filter((w) => { const d = toDate(w.date); return d >= s && d < e; });
     weeks.push({ label: `${s.getDate()}.${String(s.getMonth() + 1).padStart(2, '0')}`, value: sum(items, volumeOf), count: items.length, highlight: i === 0 });
   }
   // Группы мышц.
-  const sets = {};
-  for (const w of cur) for (const e of w.exercises) { const g = groupOf(e.name); sets[g] = (sets[g] || 0) + L.workingSets(e).length; }
+  const sets = Object.create(null);
+  for (const w of cur) for (const e of w.exercises) {
+    const g = groupOf(e.name);
+    if (activityKind(w, g) === 'strength') sets[g] = (sets[g] || 0) + activitySets(e, 'strength').length;
+  }
   const maxSets = Math.max(1, ...Object.values(sets));
   const weeksN = P / 7;
   const groupsHtml = Object.entries(sets).filter(([g]) => g !== 'cardio').sort((a, b) => b[1] - a[1]).map(([g, n]) => `<div class="hbar"><span>${L.GROUPS[g]}</span><span class="track"><span class="fill" style="width:${(n / maxSets) * 100}%"></span></span><span class="n">${n}</span></div>`).join('');
@@ -2420,7 +2556,7 @@ function viewAnalytics(section) {
     const d = new Date(start); d.setDate(d.getDate() + i);
     if (d > now) { heat += '<i style="visibility:hidden"></i>'; continue; }
     const k = dayKey(d);
-    const cnt = ws.filter((w) => dayKey(toDate(w.date)) === k).reduce((a, w) => a + L.workoutSetCount(w), 0);
+    const cnt = ws.filter((w) => dayKey(toDate(w.date)) === k).reduce((a, w) => a + L.workoutSetCount(w, groupOf), 0);
     const lvl = !days.has(k) ? '' : cnt >= 20 ? 'l3' : cnt >= 10 ? 'l2' : 'l1';
     heat += `<i class="${lvl} ${k === dayKey(now) ? 'today' : ''}" title="${fmtDay(d)}"></i>`;
   }
@@ -2430,52 +2566,37 @@ function viewAnalytics(section) {
     const e = new Date(s); e.setDate(e.getDate() + 7);
     if (ws.some((w) => { const d = toDate(w.date); return d >= s && d < e; })) streak++; else if (i > 0) break;
   }
-  // Упражнения.
-  const exMap = new Map();
-  for (const w of [...ws].sort((a, b) => (a.date < b.date ? -1 : 1))) for (const e of w.exercises) {
-    if (groupOf(e.name) === 'cardio' || !L.workingSets(e).length || L.bestE1rm(e) <= 0) continue;
-    const x = exMap.get(e.name) || { name: e.name, count: 0, best: 0, first: null, last: null, lastDate: w.date };
-    const b = L.bestE1rm(e);
-    x.count++; x.best = Math.max(x.best, b); x.first ??= b; x.last = b; x.lastDate = w.date;
-    exMap.set(e.name, x);
-  }
-  const exList = [...exMap.values()].sort((a, b) => (a.lastDate < b.lastDate ? 1 : -1)).slice(0, 15).map((x) => {
-    const d = x.first ? x.last - x.first : 0;
-    return `<a class="item" href="#ex-${encodeURIComponent(x.name)}">${thumb(x.name)}<span class="grow"><span class="title">${esc(x.name)}</span><div class="sub">${x.count} ${plural(x.count, 'тренировка', 'тренировки', 'тренировок')} · 1ПМ ≈ ${num(x.last, 0)} кг</div></span>${x.count > 1 ? `<span class="delta ${d >= 0 ? 'good' : 'bad'}">${signed(d, 1)} кг</span>` : ''}${icon.chev}</a>`;
-  }).join('');
-  if (records) {
-    const ranked = [...exMap.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-    return {
-      ...premiumHeader('Прогресс'), title: heading,
-      html: `${navigation}${demoBanner()}<section class="card list thumbs">${ranked.map((x) =>
-        `<a class="item" href="#ex-${encodeURIComponent(x.name)}">${thumb(x.name)}
-          <span class="grow"><span class="title">${esc(x.name)}</span><span class="sub">Лучший расчётный 1ПМ</span></span>
-          <b class="value">${num(x.best, 1)} кг</b>${icon.chev}</a>`).join('') ||
-        '<p class="muted">Рекорды появятся после записи силовых подходов.</p>'}</section>`,
-    };
-  }
   // Тело и тренировки.
   let bodyVs = '';
-  const bodyPts = state.measurements.filter((m) => !m.source).sort((a, b) => a.day.localeCompare(b.day));
-  if (bodyPts.length >= 2) {
-    const first = bodyPts[0];
-    const mk = (k) => bodyPts.filter((m) => m.values[k] != null && first.values[k] != null).map((m) => ({ date: m.day, value: m.values[k] - first.values[k] }));
-    bodyVs = `<section class="card"><h2>Тело и тренировки<span class="aside">с ${fmtDay(first.day)}</span></h2>
-      ${dualChart({ series: [{ points: mk('muscleMass'), color: 'var(--accent)' }, { points: mk('fatMass').length > 1 ? mk('fatMass') : mk('fatPercent'), color: 'var(--above)' }], points: [] },
-        { points: weeksAll(ws).filter((x) => toDate(x.date) >= toDate(first.day)), format: (v) => (v >= 1000 ? `${num(v / 1000, 0)}т` : num(v, 0)) }, { label: 'Изменение мышц и жира рядом с недельным тоннажем' })}
-      <div class="legend"><span style="--c:var(--accent)">мышцы, кг от первого замера</span><span style="--c:var(--above)">жир</span><span style="--c:var(--accent-soft)">тоннаж за неделю</span></div></section>`;
+  const bodyPts = state.measurements.filter((m) => !m.source && toDate(m.day).getFullYear() >= 1900).sort((a, b) => a.day.localeCompare(b.day));
+  const bodySeries = [['muscleMass', 'Мышцы, кг', 'var(--accent)'], ['fatMass', 'Жир, кг', 'var(--above)']].flatMap(([metric, label, color]) => {
+    const usable = bodyPts.filter((m) => Number.isFinite(m.values[metric]));
+    if (usable.length < 2) return [];
+    return [{ points: usable.map((m) => ({ date: m.day, value: m.values[metric] - usable[0].values[metric] })), label, color }];
+  });
+  if (bodySeries.length) {
+    const first = bodySeries.map(({ points }) => points[0].date).sort()[0];
+    bodyVs = `<section class="card"><h2>Тело и тренировки<span class="aside">с ${fmtDay(first)}</span></h2>
+      ${dualChart({ series: bodySeries, points: [] },
+        { points: weeksAll(ws).filter((x) => toDate(x.date) >= toDate(first)), format: (v) => (v >= 1000 ? `${num(v / 1000, 1)} т` : num(v, 0)) }, { label: 'Изменения состава тела в килограммах и недельный тоннаж' })}
+      <div class="legend">${bodySeries.map(({ label, color }) => `<span style="--c:${color}">${label} от первого значения</span>`).join('')}
+        <span style="--c:var(--accent-soft)">тоннаж за неделю</span></div></section>`;
   }
   return {
     ...premiumHeader('Прогресс'), title: heading,
     html: `${navigation}${demoBanner()}${tipsHtml}
       <div class="seg" role="group" aria-label="Период динамики">${[[28, '4 недели'], [84, '3 месяца'], [364, 'Год']].map(([p, t]) => `<button class="${P === p ? 'on' : ''}" aria-pressed="${P === p}" data-act="period" data-p="${p}">${t}</button>`).join('')}</div>
-      <section class="card"><div class="kpis">${kpi('тренировок', cur.length, prev.length, (v) => num(v, 0))}${kpi('тоннаж', sum(cur, volumeOf), sum(prev, volumeOf), tonnage)}${kpi('подходов', sum(cur, L.workoutSetCount), sum(prev, L.workoutSetCount), (v) => num(v, 0))}</div>
+      <section class="card"><div class="kpis">${kpi('тренировок', cur.length, prev.length, (v) => num(v, 0))}${kpi('тоннаж', sum(cur, volumeOf), sum(prev, volumeOf), tonnage)}${kpi('силовых подходов', Object.values(sets).reduce((a, b) => a + b, 0), sum(prev, (w) =>
+        w.exercises.filter((e) => activityKind(w, groupOf(e.name)) === 'strength').reduce((n, e) => n + activitySets(e, 'strength').length, 0)), (v) => num(v, 0))}</div>
       <p class="small muted" style="margin:10px 0 0">Сравнение с предыдущим таким же периодом.</p></section>
+      <section class="card"><h2>Кардио за период</h2>${c.minutes || c.distance
+        ? `<div class="kpis">${kpi('минуты', c.minutes, previousCardio.minutes, (v) => num(v, 2))}${kpi('километры', c.distance, previousCardio.distance, (v) => num(v, 2))}</div>`
+        : '<p class="small muted">За выбранный период нет записей кардио.</p>'}</section>
       <section class="card"><h2>Тоннаж по неделям</h2>${barChart(weeks, { format: (v) => (v >= 1000 ? `${num(v / 1000, 1)}т` : num(v, 0)), label: 'Тоннаж по неделям' })}</section>
-      <section class="card"><h2>Подходы по группам<span class="aside">≈ ${num(Object.entries(sets).filter(([g]) => g !== 'cardio').reduce((a, [, n]) => a + n, 0) / weeksN, 0)} в неделю</span></h2>${groupsHtml || '<p class="muted small">Нет рабочих подходов за период.</p>'}<p class="small muted" style="margin:8px 0 0">Для роста обычно нужно 10–20 рабочих подходов в неделю на группу.</p></section>
+      <section class="card"><h2>Подходы по группам<span class="aside">≈ ${num(Object.values(sets).reduce((a, n) => a + n, 0) / weeksN, 0)} в неделю</span></h2>${groupsHtml || '<p class="muted small">Нет рабочих подходов за период.</p>'}<p class="small muted" style="margin:8px 0 0">Учитываются рабочие силовые подходы за выбранный период.</p></section>
       <section class="card"><h2>Календарь<span class="aside">${streak} ${plural(streak, 'неделя', 'недели', 'недель')} подряд</span></h2><div class="heat" aria-label="Тренировки за 16 недель">${heat}</div></section>
-      <div class="section-title">Упражнения</div><section class="card list thumbs">${exList || '<p class="muted small">Нет силовых упражнений.</p>'}</section>
-      ${bodyVs}`,
+      ${history}${bodyVs}`,
+    after: () => bindHistoryFilters(false),
   };
 }
 
@@ -2491,21 +2612,32 @@ function weeksAll(ws) {
 
 function viewExercise(nameEnc) {
   const name = nameEnc;
-  const rows = doneWs().sort((a, b) => (a.date < b.date ? -1 : 1)).map((w) => ({ w, e: w.exercises.find((x) => x.name === name) })).filter((x) => x.e && L.workingSets(x.e).length);
-  if (!rows.length) return { title: name, top: topBack('#analytics', name), html: '<section class="card empty"><p>По этому упражнению пока нет подходов.</p></section>' };
-  const pts = rows.map(({ w, e }) => ({ date: w.date, value: L.bestE1rm(e) }));
-  const maxW = Math.max(...rows.flatMap(({ e }) => L.workingSets(e).map((s) => s.weight)));
-  const maxV = Math.max(...rows.map(({ e }) => L.entryVolume(e)));
-  const best = Math.max(...pts.map((p) => p.value));
-  const maxReps = Math.max(...rows.flatMap(({ e }) => L.workingSets(e).map((s) => s.reps)));
-  const hist = [...rows].reverse().slice(0, 20).map(({ w, e }) => `<div class="item"><span class="grow"><span class="title">${fmtDay(w.date)}</span><div class="sub tabular">${L.workingSets(e).map((s) => setText(s, name, w)).join(', ')}</div></span><span class="small muted tabular">1ПМ ${num(L.bestE1rm(e), 0)}</span></div>`).join('');
+  const top = topBack(analyticsFilter.back, name);
+  const series = exerciseHistory(analyticsWorkouts(), groupOf, name);
+  if (!series.length) return { title: name, top, html: '<section class="card empty"><p>По этому упражнению пока нет подходов.</p></section>' };
+  const { rows, kind } = series.find((x) => x.kind === analyticsFilter.detail) || series[0];
+  const metrics = kind === 'strength' ? (rows.some((r) => r.stats.max > 0) ? [['max', 'Расчётный максимум, кг'], ['weight', 'Вес, кг'], ['reps', 'Повторы']] : [['reps', 'Повторы']])
+    : kind === 'cardio' ? [['distance', 'Дистанция, км'], ['minutes', 'Время, мин']] : [['seconds', 'Время работы, с']];
+  const available = metrics.filter(([key]) => rows.some((r) => r.stats[key] > 0));
+  const [metric, label] = available.find(([key]) => key === analyticsFilter.metric) || available[0] || metrics[0];
+  const points = rows.filter((r) => r.stats[metric] > 0).map((r) => ({ date: r.workout.date, value: r.stats[metric] }));
+  const selector = (items, selected, action, title) => items.length > 1
+    ? `<div class="seg" role="group" aria-label="${title}">${items.map(([key, text]) =>
+      `<button class="${key === selected ? 'on' : ''}" aria-pressed="${key === selected}" data-act="${action}" data-value="${key}">${text}</button>`).join('')}</div>` : '';
+  const history = [...rows].reverse().map(({ workout, sets, stats }) =>
+    `<a class="item" href="#w-${esc(workout.id)}"><span class="grow"><span class="title">${fmtDay(workout.date)}</span>
+      <span class="sub tabular">${sets.map((s) => setText(s, name, workout)).join(', ')}</span></span>
+      <span class="small muted tabular">${historyRowValue({ stats }, kind)}</span>${icon.chev}</a>`);
   return {
-    title: name, top: topBack('#analytics', name),
+    title: name, top,
     html: `<div class="hero-figure" style="--g:${GROUP_COLOR[groupOf(name)]}">${figureSVG(name, groupOf(name))}</div>
-      <section class="card"><h2>Расчётный максимум<span class="aside">формула Эпли</span></h2>${lineChart(pts, { label: 'Расчётный максимум' })}</section>
-      <section class="card"><div class="kpis"><div class="kpi"><div class="v">${num(best, 0)}</div><div class="l">лучший 1ПМ, кг</div></div><div class="kpi"><div class="v">${num(maxW, 1)}</div><div class="l">макс. вес, кг</div></div><div class="kpi"><div class="v">${tonnage(maxV)}</div><div class="l">рекорд тоннажа</div></div></div>
-      <p class="small muted" style="margin:10px 0 0">Больше всего повторов в подходе: ${maxReps}.</p></section>
-      <section class="card"><h2>История</h2><div class="list">${hist}</div></section>
+      ${selector(series.map(({ kind: k }) => [k, activityLabels[k]]), kind, 'history-kind', 'Тип активности')}
+      ${selector(available, metric, 'history-metric', 'Показатель')}
+      <section class="card"><h2>${label}${metric === 'max' ? '<span class="aside">формула Эпли</span>' : ''}</h2>
+        ${lineChart(points, { label }) || '<p class="small muted">Для этого показателя пока нет записей.</p>'}
+        ${points.length ? `<p class="small muted">Лучший результат: ${num(Math.max(...points.map((p) => p.value)), 2)}.</p>` : ''}</section>
+      <section class="card"><h2>История</h2><div class="list">${history.slice(0, 20).join('')}</div>
+        ${history.length > 20 ? `<details><summary>Более ранние записи</summary><div class="list">${history.slice(20).join('')}</div></details>` : ''}</section>
       <button class="btn secondary block" data-act="exercise-info" data-name="${esc(name)}">Техника и заметка</button>`,
   };
 }
@@ -2975,6 +3107,8 @@ document.addEventListener('click', (ev) => {
       ($('[data-act="next-set"]') || $('#view'))?.focus({ preventScroll: true });
       break;
     case 'period': ui.period = +el.dataset.p; render(); break;
+    case 'history-kind': analyticsFilter.detail = el.dataset.value; analyticsFilter.metric = ''; render(); break;
+    case 'history-metric': analyticsFilter.metric = el.dataset.value; render(); break;
     case 'goal': state.settings.nutritionGoal = el.dataset.g; save(); render(); break;
     case 'preset': addFood(L.FOOD_PRESETS[+el.dataset.i], el.dataset.i); break;
     case 'del-food': {

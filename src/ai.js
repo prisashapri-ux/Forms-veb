@@ -57,6 +57,12 @@ function cleanEx(o) {
   };
 }
 
+function validCommandDay(day) {
+  if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day)) return false;
+  const date = new Date(day + 'T00:00:00Z');
+  return Number.isFinite(+date) && date.getUTCFullYear() >= 1900 && date.toISOString().slice(0, 10) === day;
+}
+
 /** Разбирает служебные строки [[exercise {...}]] из ответа. Возвращает текст без них и список упражнений. */
 export function parseExercises(text) {
   const exercises = [];
@@ -64,9 +70,11 @@ export function parseExercises(text) {
   const clean = String(text).replace(/\[\[\s*workout\s*(\{[^\n]*\})\s*\]\]/g, (_, json) => {
     try {
       const o = JSON.parse(json);
-      const date = /^\d{4}-\d{2}-\d{2}$/.test(String(o.date || '')) ? o.date : null;
+      if (o.date != null && o.date !== '' && !validCommandDay(o.date)) return '';
+      const date = o.date || null;
       const exs = (Array.isArray(o.exercises) ? o.exercises : []).map(cleanEx).filter(Boolean).slice(0, 10);
       const replace = /^[\w-]{4,40}$/.test(String(o.replace || '')) ? String(o.replace) : null;
+      if (o.replace != null && !replace) return '';
       const remove = !!(replace && o.remove === true);
       const title = String(o.title || '').replace(/\s+/g, ' ').trim().slice(0, 50);
       if ((exs.length || remove) && workouts.length < 7) workouts.push({ date, title: title || (replace ? '' : 'Тренировка'), exercises: remove ? [] : exs, ...(replace ? { replace } : {}), ...(remove ? { remove } : {}) });
@@ -87,7 +95,7 @@ export function parseExercises(text) {
       });
     } catch { /* битая строка: просто убираем */ }
     return '';
-  }).replace(/\n{3,}/g, '\n\n').trim();
+  }).replace(/\[\[\s*(?:workout|exercise)\b[^\r\n]*/gi, '').replace(/\n{3,}/g, '\n\n').trim();
   return { text: clean, exercises: workouts.length ? [] : exercises, workouts };
 }
 
