@@ -77,7 +77,7 @@ const TIP_ICON = { progress: 'trend', recovery: 'moon', balance: 'scaleBal', bod
 
 // ───────── Состояние ─────────
 let state = L.emptyState();
-const ui = { gymQ: '', gymG: '', calMonth: null, bodyMetric: 'weight', segMode: 'muscle', period: 28, timer: null, pdfjs: null };
+const ui = { gymQ: '', gymG: '', gymType: '', gymBrand: '', catalogQuery: '', catalogGroup: '', catalogType: '', libraryScroll: {}, calMonth: null, bodyMetric: 'weight', segMode: 'muscle', period: 28, timer: null, pdfjs: null };
 
 let cloud = null;
 let cloudGym = null;
@@ -110,7 +110,8 @@ function thumb(name, { animate = false, size = '' } = {}) {
   // Упражнение на тренажёре из зала: вместо схемы-человечка настоящее фото тренажёра.
   // В тренировке (animate) — 3D-анимация упражнения, если она есть.
   const reducedMotion = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
-  const vid = animate && !reducedMotion && exVideoSrc(name);
+  animate &&= !reducedMotion;
+  const vid = animate && exVideoSrc(name);
   if (vid) return `<span class="thumb photo vid ${size}">${animationVideoMarkup(vid, name, { decorative: true })}</span>`;
   const pic = machineFor(name)?.photo;
   if (pic) return `<span class="thumb photo ${size}"><img src="${pic}" alt="" loading="lazy"></span>`;
@@ -190,7 +191,11 @@ function confirmSheet(title, text, action, onYes, danger = true) {
 // ───────── Маршрутизация ─────────
 const route = () => parseRoute(location.hash);
 const go = (hash) => { location.hash = hash; };
-addEventListener('hashchange', () => { $('.toast')?.remove(); closeSheet(); render(true); });
+addEventListener('hashchange', () => {
+  const previous = document.body.dataset.screen;
+  if (previous === 'gym' || previous === 'catalog') ui.libraryScroll[previous] = scrollY;
+  $('.toast')?.remove(); closeSheet(); render(true);
+});
 
 const premiumIcon = (name) => `<svg class="premium-svg" viewBox="0 0 24 24" aria-hidden="true"><use href="premium-icons.svg#${name}"/></svg>`;
 const TABS = [
@@ -221,9 +226,9 @@ function render(scrollTop = false) {
   $('#app').innerHTML = `<header class="${header}">${v.top}</header><main class="view ${v.premium ? 'premium-view' : ''} ${v.cls || ''}" id="view" tabindex="-1">${v.html}</main>`;
   $('#tabs').innerHTML = TABS.map(([id, t, ic, href]) => `<a href="#${href}" data-tab-id="${id}" class="${tab === id ? 'on' : ''}" ${tab === id ? 'aria-current="page"' : ''}>${premiumIcon(ic)}<span>${t}</span></a>`).join('');
   document.title = v.title ? `${v.title} · Форма` : 'Форма';
-  if (scrollTop) scrollTo(0, 0); else scrollTo(0, y);
   if (scrollTop && !tourOpen()) $('#view').focus({ preventScroll: true });
   v.after?.();
+  scrollTo(0, scrollTop ? ui.libraryScroll[r.name] || 0 : y);
   updateSyncStatus();
   lockUpdate();
 }
@@ -249,6 +254,7 @@ function sectionNav(label, links, current) {
 const workoutNav = (current) => sectionNav('Тренировки', [
   ['diary-program', 'Программа'], ['diary', 'Дневник'], ['diary-history', 'История'],
 ], current);
+const libraryNav = (current) => sectionNav('Каталог', [['catalog', 'Упражнения'], ['gym', 'Оборудование']], current);
 const progressNav = (current) => sectionNav('Прогресс', [
   ['body', 'Состав тела'], ['analytics', 'Динамика'], ['analytics-records', 'Рекорды'],
 ], current);
@@ -791,7 +797,7 @@ function viewTrainingProgram() {
       <h3 class="premium-section">Выбери тренировку</h3>
       <div class="premium-tilegrid">${premiumTile('gym', 'В зале', 'Программы и упражнения', '#programs')}
       ${premiumTile('home', 'Дома', 'Домашние комплексы', '#home')}
-      ${premiumTile('gym', 'Тренажёры', 'Каталог оборудования', '#gym')}
+      ${premiumTile('gym', 'Каталог', 'Упражнения и оборудование', '#catalog')}
       ${premiumTile('cal', 'Создать', 'Своя тренировка', '#build-gym')}</div>
       <div class="workout-shortcuts training-links">
         <a class="btn secondary" href="#catalog">${icon.list} Упражнения</a>
@@ -1015,29 +1021,52 @@ function lastResult(name) {
 }
 
 let gymTried = false;
+const equipmentGroups = (m) => [...new Set([m.group, ...(m.exercises || []).map((x) => x.group)])];
+const equipmentType = (m) => m.type || (m.group === 'cardio' ? L.GROUPS.cardio : '');
+const activityTypes = { strength: 'Силовые', cardio: 'Кардио' };
+const exerciseType = (e) => e.group === 'cardio' ? 'cardio' : e.group !== 'other' && countable(e.name) ? 'strength' : '';
+const libraryGroups = (items, selected, action, all = 'Все группы') => `<div class="chips" role="group" aria-label="Группы мышц">
+  ${[['', all], ...Object.entries(L.GROUPS).filter(([g]) => items.includes(g))].map(([g, label]) =>
+    `<button class="chip${selected === g ? ' on' : ''}" aria-pressed="${selected === g}" data-act="${action}" data-g="${g}">${label}</button>`).join('')}</div>`;
+const libraryFacet = (id, label, options, value) => options.length ? `<label>${label}
+  <select id="${id}"><option value="">Все</option>${options.map(([key, text]) =>
+    `<option value="${esc(key)}" ${key === value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>` : '';
+const uniqueOptions = (items) => [...new Set(items.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru')).map((item) => [item, item]);
+
 function viewGym() {
   const all = machines();
   if (!all.length && !gymSyncing && !gymTried) { gymTried = true; setTimeout(() => syncGymBase(true), 0); }
   const hasKey = !!AI.available();
-  const q = ui.gymQ.trim().toLowerCase();
-  const groups = [...new Set(all.map((m) => m.group))].filter((g) => L.GROUPS[g]).sort((a, b) => Object.keys(L.GROUPS).indexOf(a) - Object.keys(L.GROUPS).indexOf(b));
-  const list = all.filter((m) => !ui.gymG || m.group === ui.gymG || m.exercises?.some((x) => x.group === ui.gymG)).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-  const hay = (m) => [m.name, m.brand, m.exercise, ...(m.exercises || []).map((x) => `${x.name} ${x.muscle || ''}`)].join(' ').toLowerCase();
+  const groups = Object.keys(L.GROUPS);
+  const listed = all.filter((m) => !ui.gymG || equipmentGroups(m).includes(ui.gymG)).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  const hay = (m) => [m.name, m.brand, equipmentType(m), m.exercise, m.about, ...equipmentGroups(m).map((g) => L.GROUPS[g]),
+    ...(m.exercises || []).flatMap((x) => [x.name, x.muscle])].join(' ');
   const tools = `<div class="gym-tools">
     <button class="btn" data-act="${hasKey ? 'gym-find' : 'go'}" data-to="ai" ${gymBusy ? 'disabled' : ''}>${icon.camera} ${gymBusy ? 'Смотрю…' : 'Узнать по фото'}</button>
     <button class="btn secondary" data-act="gym-manual">${icon.plus} Добавить</button></div>`;
-  const filter = all.length ? `<input class="search" id="gym-q" type="search" placeholder="Поиск: тренажёр, упражнение, мышца" value="${esc(ui.gymQ)}" autocomplete="off">
-    <div class="chips" style="margin-top:10px"><button class="chip ${ui.gymG ? '' : 'on'}" data-act="gym-group" data-g="">Все · ${all.length}</button>${groups.map((g) => `<button class="chip ${ui.gymG === g ? 'on' : ''}" data-act="gym-group" data-g="${g}">${L.GROUPS[g]}</button>`).join('')}</div>` : '';
-  const cards = list.length ? `<div class="gym-grid" id="gym-grid">${list.map((m) => `<button class="gym-card" data-act="gym-open" data-id="${m.id}" data-hay="${esc(hay(m))}" ${q && !hay(m).includes(q) ? 'hidden' : ''}>
+  const typeFacet = libraryFacet('gym-type', 'Тип', uniqueOptions(all.map(equipmentType)), ui.gymType);
+  const brandFacet = libraryFacet('gym-brand', 'Производитель', uniqueOptions(all.map((m) => m.brand)), ui.gymBrand);
+  const filter = all.length ? `<input class="search" id="gym-q" type="search" aria-label="Найти оборудование" placeholder="Поиск: тренажёр, упражнение, мышца" value="${esc(ui.gymQ)}" autocomplete="off">
+    ${libraryGroups(all.flatMap(equipmentGroups), ui.gymG, 'gym-group', `Все · ${all.length}`)}
+    ${typeFacet || brandFacet ? `<div class="library-facets">${typeFacet}${brandFacet}</div>` : ''}` : '';
+  const card = (m) => `<button class="gym-card" data-act="gym-open" data-id="${esc(m.id)}" data-library-item data-hay="${esc(hay(m))}" data-type="${esc(equipmentType(m))}" data-brand="${esc(m.brand)}">
       <span class="pic" style="--g:${GROUP_COLOR[m.group] || 'var(--accent)'}">${m.photo ? `<img src="${m.photo}" alt="" loading="lazy">` : thumb(m.exercise)}</span>
       <b>${esc(m.name)}</b><span class="small muted">${m.exercises?.length > 1 ? `${m.exercises.length} ${plural(m.exercises.length, 'упражнение', 'упражнения', 'упражнений')}` : esc(m.exercise !== m.name ? m.exercise : L.GROUPS[m.group])}${m.brand ? ` · ${esc(m.brand)}` : ''}</span>
-      ${L.machineSettingsText(m) ? `<span class="small set">${esc(L.machineSettingsText(m))}</span>` : ''}</button>`).join('')}</div><p class="small muted" id="gym-none" ${q && !list.some((m) => hay(m).includes(q)) ? '' : 'hidden'} style="text-align:center">Ничего не нашлось</p>`
-    : all.length ? '<p class="small muted" style="text-align:center">В этой группе тренажёров нет</p>'
+      ${L.machineSettingsText(m) ? `<span class="small set">${esc(L.machineSettingsText(m))}</span>` : ''}</button>`;
+  const cards = all.length ? `<div id="gym-grid" class="stack">${(ui.gymG ? [ui.gymG] : groups).map((g) => {
+    const items = ui.gymG ? listed : listed.filter((m) => m.group === g);
+    return items.length ? `<section data-library-group><h2 class="section-caption">${L.GROUPS[g]}</h2><div class="gym-grid">${items.map(card).join('')}</div></section>` : '';
+  }).join('')}</div><p class="small muted" id="gym-none" role="status" hidden style="text-align:center">Ничего не нашлось</p>`
     : `<section class="card empty"><h2>${gymSyncing ? 'Загружаю тренажёры…' : 'Тренажёры не загрузились'}</h2><p>${gymSyncing ? 'Это пара секунд.' : 'Нужен интернет. Проверь связь и попробуй ещё раз.'}</p>${gymSyncing ? '' : '<button class="btn" data-act="gym-sync">Загрузить ещё раз</button>'}</section>`;
   const files = all.length ? `<div class="section-title">Ещё</div><section class="card list">
     <button class="item" data-act="gym-export"><span class="thumb" style="--g:var(--blue)">${icon.copy}</span><span class="grow"><span class="title">Поделиться своими тренажёрами</span><div class="sub">С настройками сиденья</div></span>${icon.chev}</button>
     <button class="item" data-act="gym-import"><span class="thumb" style="--g:var(--teal)">${icon.up}</span><span class="grow"><span class="title">Загрузить из файла</span><div class="sub">Если друг поделился своими</div></span>${icon.chev}</button></section>` : '';
-  return { title: 'Тренажёры', top: topTitle('Тренажёры', '', all.length ? `${all.length} ${plural(all.length, 'тренажёр', 'тренажёра', 'тренажёров')} в зале` : ''), html: `${tools}${filter}${cards}${files}` };
+  return { title: 'Тренажёры', top: topTitle('Тренажёры', '', all.length ? `${all.length} ${plural(all.length, 'тренажёр', 'тренажёра', 'тренажёров')} в зале` : ''), html: `${libraryNav('gym')}${tools}${filter}${cards}${files}`,
+    after: () => {
+      ui.gymType = $('#gym-type')?.value || '';
+      ui.gymBrand = $('#gym-brand')?.value || '';
+      filterLibrary('#gym-none', ui.gymQ, ui.gymType, ui.gymBrand);
+    } };
 }
 
 async function gymFind() {
@@ -1072,6 +1101,7 @@ async function shrinkPhoto(url, max) {
 
 function machineSheet(m, { isNew = false, found = false, tip = '' } = {}) {
   const last = !isNew ? lastResult(m.exercise) : '';
+  const related = m.exercises?.length ? m.exercises : !isNew ? [{ name: m.exercise, group: m.group }] : [];
   const groups = Object.entries(L.GROUPS).map(([k, t]) => `<option value="${k}" ${m.group === k ? 'selected' : ''}>${t}</option>`).join('');
   openSheet({
     title: isNew ? 'Новый тренажёр' : m.name, left: 'Закрыть', right: 'Сохранить',
@@ -1085,7 +1115,12 @@ function machineSheet(m, { isNew = false, found = false, tip = '' } = {}) {
       <p class="small muted" style="margin:-4px 0 0">ИИ учтёт гриф, когда советует вес, а в тренировке покажется, сколько блинов вешать на сторону.</p>` : ''}
       <div class="section-caption" style="margin:4px 0 -4px">Мои уровни</div>
       <div class="m-adjust">${(() => { const f = L.setupHint(m).fields; const a = m.adjust || {}; return L.ADJUST.filter(([k]) => !f.length || f.includes(k) || a[k]).map(([k, t]) => `<label><span>${t}</span><input data-adj="${k}" inputmode="text" maxlength="12" placeholder="—" value="${esc(a[k] || '')}"></label>`).join(''); })()}</div>
-      ${m.exercises?.length ? `<div class="section-caption" style="margin:4px 0 -4px">Упражнения</div><div class="card list m-exs">${m.exercises.map((x, i) => `<div class="item">${thumb(x.name, { animate: !!EX_VIDEO[x.name] })}<span class="grow"><span class="title">${esc(x.name)}</span><div class="sub">${esc(x.muscle || L.GROUPS[x.group])}${(() => { const r = lastResult(x.name); return r ? ` · ${esc(r)}` : ''; })()}</div></span><button class="icon-btn" data-m-ex="${i}" aria-label="Добавить в тренировку: ${esc(x.name)}">${icon.plus}</button></div>`).join('')}</div>` : ''}
+      ${related.length ? `<div class="section-caption" style="margin:4px 0 -4px">Упражнения</div><div class="card list m-exs">${related.map((x, i) => {
+        const result = lastResult(x.name);
+        return `<div class="item">${thumb(x.name)}<button type="button" class="grow m-ex-link" data-act="exercise-info" data-name="${esc(x.name)}" data-machine="${esc(m.id)}">
+          <span class="title">${esc(x.name)}</span><span class="sub">${esc(x.muscle || L.GROUPS[x.group])}${result ? ` · ${esc(result)}` : ''}</span>
+          </button><button class="icon-btn" data-m-ex="${i}" aria-label="Добавить в тренировку: ${esc(x.name)}">${icon.plus}</button></div>`;
+      }).join('')}</div>` : ''}
       ${last ? `<p class="small muted" style="margin:0">Прошлый раз ${esc(last)}</p>` : ''}
       <div class="field"><label for="m-name">Название</label><input id="m-name" value="${esc(m.name)}" maxlength="60" placeholder="Например, жим ногами 45°"></div>
       <div class="field"><label for="m-ex">Упражнение</label><input id="m-ex" list="m-ex-list" value="${esc(m.exercise)}" maxlength="60"><datalist id="m-ex-list">${state.exercises.map((e) => `<option value="${esc(e.name)}">`).join('')}</datalist></div>
@@ -1101,13 +1136,15 @@ function machineSheet(m, { isNew = false, found = false, tip = '' } = {}) {
         if (!saved) return;
         if (state.demo) clearDemo(false);
         const w = addToWorkout(saved.exercise, setsFromPrevious(saved.exercise, new Date().toISOString(), null));
+        if (!w) { closeSheet(); render(); return; }
         save(); closeSheet(); go(`w-${w.id}`);
       });
       el.querySelectorAll('[data-m-ex]').forEach((b) => b.addEventListener('click', () => {
-        const x = m.exercises[+b.dataset.mEx];
+        const x = related[+b.dataset.mEx];
         if (state.demo) clearDemo(false);
         const name = aiEnsureExercise({ name: x.name, group: x.group });
         const w = addToWorkout(name, setsFromPrevious(name, new Date().toISOString(), null));
+        if (!w) return;
         save(); closeSheet(); go(`w-${w.id}`);
       }));
       el.querySelector('[data-m-del]')?.addEventListener('click', () => { state.machines = machines().filter((x) => x.id !== m.id); save(); closeSheet(); render(); toast('Тренажёр удалён'); });
@@ -1387,10 +1424,29 @@ const EX_VIDEO = {
 const motionReduced = () => window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false;
 document.addEventListener('click', (event) => {
   const button = event.target.closest('[data-media-slide]');
-  if (!button) return;
-  const gallery = button.closest('.media-carousel').querySelector('.media-gallery');
-  gallery.scrollTo({ left: Number(button.dataset.mediaSlide) * gallery.clientWidth,
-    behavior: motionReduced() ? 'instant' : 'smooth' });
+  if (button) {
+    const carousel = button.closest('.media-carousel');
+    const gallery = $('.media-gallery', carousel);
+    carousel.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'instant' });
+    gallery.scrollTo({ left: Number(button.dataset.mediaSlide) * gallery.clientWidth,
+      behavior: motionReduced() ? 'instant' : 'smooth' });
+    return;
+  }
+  const control = event.target.closest('[data-media-play], [data-media-retry]');
+  if (!control) return;
+  const slide = control.closest('[data-media-animation]');
+  const video = $('video', slide);
+  if (control.hasAttribute('data-media-retry')) {
+    $('[data-media-play]', slide).hidden = false;
+    $('[data-media-play]', slide).focus({ preventScroll: true });
+    loadAnimation(video, true);
+  } else if (video.paused) {
+    delete video.dataset.userPaused;
+    loadAnimation(video, false, true);
+  } else {
+    video.dataset.userPaused = 'true';
+    video.pause();
+  }
 });
 document.addEventListener('scroll', (event) => {
   const gallery = event.target;
@@ -1400,13 +1456,50 @@ document.addEventListener('scroll', (event) => {
     button.setAttribute('aria-pressed', Number(button.dataset.mediaSlide) === active);
   }
 }, true);
-const loadAnimation = (video) => {
-  if (!video.src) { video.src = video.dataset.animSrc; video.load(); }
-  if (!video.dataset.manual) video.play()?.catch?.(() => {});
+const mediaFailure = () => navigator.onLine ? 'Не удалось загрузить 3D-анимацию.' : '3D-анимация недоступна без интернета.';
+const mediaStatus = (slide, message, failed = false) => {
+  const status = $('[data-media-status]', slide);
+  $('p', status).textContent = message;
+  status.hidden = !message;
+  $('[data-media-retry]', status).hidden = !failed;
 };
+const loadAnimation = (video, retry = false, manualPlay = false) => {
+  if (video.error && !retry) return;
+  const slide = video.closest('[data-media-animation]');
+  const autoplay = !video.dataset.manual && !video.dataset.userPaused && !motionReduced();
+  if (!video.hasAttribute('src') || retry) {
+    if (slide) {
+      mediaStatus(slide, 'Загружаю 3D-анимацию…');
+      video.preload = 'metadata';
+    }
+    video.src = video.dataset.animSrc;
+    video.load();
+  }
+  if (manualPlay || autoplay) video.play()?.catch?.(() => {});
+};
+for (const type of ['loadedmetadata', 'playing', 'play', 'pause', 'error']) {
+  document.addEventListener(type, (event) => {
+    const video = event.target;
+    if (!video.matches?.('[data-media-animation] video')) return;
+    const slide = video.closest('[data-media-animation]');
+    const control = $('[data-media-play]', slide);
+    if (type === 'loadedmetadata' || type === 'playing') mediaStatus(slide, '');
+    if (type === 'play' || type === 'pause') control.textContent = video.paused ? 'Воспроизвести' : 'Пауза';
+    if (type === 'error') {
+      mediaStatus(slide, mediaFailure(), true);
+      if (document.activeElement === control) $('[data-media-retry]', slide).focus({ preventScroll: true });
+      control.hidden = true;
+    }
+  }, true);
+}
+for (const type of ['online', 'offline']) addEventListener(type, () => {
+  for (const slide of document.querySelectorAll('[data-media-animation]')) {
+    if ($('video', slide).error) mediaStatus(slide, mediaFailure(), true);
+  }
+});
 const animationObserver = 'IntersectionObserver' in window ? new IntersectionObserver((entries) => {
   for (const entry of entries) {
-    if (entry.isIntersecting) loadAnimation(entry.target);
+    if (entry.isIntersecting && entry.intersectionRatio >= 0.15) loadAnimation(entry.target);
     else entry.target.pause();
   }
 }, { rootMargin: '0px', threshold: 0.15 }) : null;
@@ -1414,7 +1507,10 @@ const observeAnimationVideos = (root) => {
   const videos = [];
   if (root.matches?.('video[data-anim-src]')) videos.push(root);
   videos.push(...(root.querySelectorAll?.('video[data-anim-src]') || []));
-  for (const video of videos) animationObserver ? animationObserver.observe(video) : loadAnimation(video);
+  for (const video of videos) {
+    if (animationObserver) animationObserver.observe(video);
+    else if (!video.closest('.media-carousel')) loadAnimation(video);
+  }
 };
 const releaseAnimationVideos = (root) => {
   const videos = [];
@@ -1433,20 +1529,37 @@ observeAnimationVideos(document);
 /** Видео упражнения: своё по названию, иначе анимация тренажёра, к которому оно привязано. */
 const exVideoSrc = (name) => EX_VIDEO[name] || MACHINE_VIDEO[machineFor(name)?.id] || '';
 
-function exerciseInfo(name) {
+function exerciseInfo(name, machineId) {
   const ex = state.exercises.find((x) => x.name === name);
   const info = CATALOG[name];
+  const machine = machines().find((m) => m.id === machineId) || machineFor(name);
+  const video = EX_VIDEO[name] || MACHINE_VIDEO[machine?.id];
+  const group = groupOf(name);
+  const poster = machine?.photo || (video ? 'data:image/svg+xml,' + encodeURIComponent(
+    figureSVG(name, group, { animate: false }).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" color="#8b65ce" ')
+  ) : '');
+  const inLibrary = ['gym', 'catalog'].includes(route().name);
   const hist = workoutsSorted().filter((w) => w.exercises.some((e) => e.name === name)).slice(0, 5);
   openSheet({
     title: name, left: 'Закрыть',
-    body: `${(() => { const mm = machineFor(name); const vid = exVideoSrc(name); return mm?.photo || vid ? `${mediaGalleryMarkup({ name: mm?.name || name, photo: mm?.photo, animation: vid, reducedMotion: motionReduced() })}${mm ? `<div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(L.setupHint(mm).tip)}${L.machineSettingsText(mm) ? ` <b>Твои уровни: ${esc(L.machineSettingsText(mm))}.</b>` : ''}</span></div>` : ''}` : `<div class="hero-figure" style="--g:${GROUP_COLOR[groupOf(name)]}">${figureSVG(name, groupOf(name))}</div>`; })()}
+    body: `${machine?.photo || video ? mediaGalleryMarkup({ name: machine?.name || name, photo: machine?.photo, animation: video, poster, reducedMotion: motionReduced() })
+      : `<div class="hero-figure" style="--g:${GROUP_COLOR[group]}">${figureSVG(name, group, { animate: !motionReduced() })}</div>`}
+      ${machine ? `<div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(L.setupHint(machine).tip)}${L.machineSettingsText(machine) ? ` <b>Твои уровни: ${esc(L.machineSettingsText(machine))}.</b>` : ''}</span></div>
+      <button class="btn secondary block" data-act="gym-open" data-id="${esc(machine.id)}">Оборудование: ${esc(machine.name)}</button>` : ''}
       <div class="card stack"><div class="cat" style="color:${GROUP_COLOR[groupOf(name)]}">${L.GROUPS[groupOf(name)]}</div>${info ? `<div class="muted small" style="margin-top:-6px">${esc(info.muscles)}</div>` : ''}
-      ${info?.tips.length ? `<ul class="tips-list">${info.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : (machineFor(name)?.about ? `<span class="small">${esc(machineFor(name).about)}</span>` : '<span class="muted small">Подсказок по технике для этого упражнения нет.</span>')}</div>
+      ${info?.tips.length ? `<ul class="tips-list">${info.tips.map((t) => `<li>${esc(t)}</li>`).join('')}</ul>` : (machine?.about ? `<span class="small">${esc(machine.about)}</span>` : '<span class="muted small">Подсказок по технике для этого упражнения нет.</span>')}</div>
       <div class="card"><div class="field"><label for="ex-note">Моя заметка: где тренажёр, настройки сиденья</label><textarea id="ex-note">${esc(ex?.note || '')}</textarea></div></div>
       ${hist.length ? `<div class="section-caption">Последние разы</div><div class="card list">${hist.map((w) => { const e = w.exercises.find((x) => x.name === name); return `<div class="item"><span class="grow"><span class="title">${fmtDay(w.date)}</span><div class="sub tabular">${isHomeWorkout(w) ? e.sets.map(homeSetText).join(', ') : L.workingSets(e).map((s) => setText(s, name, w)).join(', ') || '—'}</div></span></div>`; }).join('')}</div>` : ''}
       <a class="btn secondary block" href="#ex-${encodeURIComponent(name)}">Прогресс по упражнению</a>
+      ${inLibrary ? '<button class="btn block" data-catalog-add>В тренировку</button>' : ''}
       ${ex?.isCustom && !state.workouts.some((w) => w.exercises.some((e) => e.name === name)) ? '<button class="btn danger block" data-del-ex>Удалить своё упражнение</button>' : ''}`,
     onOpen: (el) => {
+      el.querySelector('[data-catalog-add]')?.addEventListener('click', () => {
+        if (state.demo) clearDemo(false);
+        const w = addToWorkout(name, setsFromPrevious(name, new Date().toISOString(), null));
+        if (!w) return;
+        save(); closeSheet(); go(`w-${w.id}`);
+      });
       el.querySelector('#ex-note').addEventListener('input', (e) => { if (ex) { ex.note = e.target.value.slice(0, 500); save(); } });
       el.querySelector('[data-del-ex]')?.addEventListener('click', () => { state.exercises = state.exercises.filter((x) => x.name !== name); save(); closeSheet(); render(); });
     },
@@ -1701,37 +1814,42 @@ function planProgramDay(programID, index) {
 }
 
 function viewCatalog() {
+  const activityOptions = Object.entries(activityTypes).filter(([type]) => state.exercises.some((e) => exerciseType(e) === type));
+  const facet = libraryFacet('catalog-type', 'Тип активности', activityOptions, ui.catalogType);
   const groups = Object.keys(L.GROUPS).map((g) => {
+    if (ui.catalogGroup && ui.catalogGroup !== g) return '';
     const items = state.exercises.filter((e) => e.group === g).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     if (!items.length) return '';
-    return `<section class="catalog-group"><h2 class="section-caption">${L.GROUPS[g]}</h2><div class="card list thumbs">${items.map((e) =>
-      `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}">${thumb(e.name)}<span class="grow">
+    return `<section class="catalog-group" data-library-group><h2 class="section-caption">${L.GROUPS[g]}</h2><div class="card list thumbs">${items.map((e) =>
+      `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}" data-library-item data-hay="${esc([e.name, L.GROUPS[g], CATALOG[e.name]?.muscles, e.note, activityTypes[exerciseType(e)]].join(' '))}" data-type="${exerciseType(e)}">${thumb(e.name)}<span class="grow">
       <span class="title">${esc(e.name)}</span><span class="sub">${esc(e.note || CATALOG[e.name]?.muscles || '')}</span></span>
       ${e.isCustom ? '<span class="badge plain">своё</span>' : ''}${icon.chev}</button>`).join('')}</div></section>`;
   }).join('');
   return {
     title: 'Упражнения', top: topBack('#diary-program', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`),
-    html: `<div class="field"><label for="catalog-search">Найти упражнение</label>
+    html: `${libraryNav('catalog')}<div class="field"><label for="catalog-search">Найти упражнение</label>
       <input id="catalog-search" type="search" value="${esc(ui.catalogQuery)}" placeholder="Название или группа мышц"></div>
+      ${libraryGroups(state.exercises.map((e) => e.group), ui.catalogGroup, 'catalog-group')}
+      ${facet ? `<div class="library-facets">${facet}</div>` : ''}
       <section class="card empty" id="catalog-empty" hidden><p role="status">Упражнения не найдены. Попробуй другое название.</p></section>${groups}`,
-    after: () => filterCatalog($('#catalog-search').value),
+    after: () => filterLibrary('#catalog-empty', ui.catalogQuery, ui.catalogType),
   };
 }
 
-function filterCatalog(query) {
-  const term = query.trim().toLocaleLowerCase('ru');
+function filterLibrary(empty, query, type, brand = '') {
   let found = false;
-  for (const group of document.querySelectorAll('.catalog-group')) {
-    const heading = $('h2', group).textContent.toLocaleLowerCase('ru');
+  for (const group of document.querySelectorAll('[data-library-group]')) {
     let visible = false;
-    for (const item of group.querySelectorAll('.item')) {
-      item.hidden = !heading.includes(term) && !item.textContent.toLocaleLowerCase('ru').includes(term);
+    for (const item of group.querySelectorAll('[data-library-item]')) {
+      item.hidden = (type && item.dataset.type !== type) || (brand && item.dataset.brand !== brand) ||
+        !L.matchesCatalogQuery(item.dataset.hay, query);
       visible ||= !item.hidden;
     }
     group.hidden = !visible;
     found ||= visible;
   }
-  $('#catalog-empty').hidden = found;
+  const message = $(empty);
+  if (message) message.hidden = found;
 }
 
 // ───────── Дома ─────────
@@ -3120,7 +3238,14 @@ document.addEventListener('click', (ev) => {
     case 'plan-day': planDay(el.dataset.day, el.dataset.kind, el.dataset.id); break;
     case 'gym-find': gymFind(); break;
     case 'gym-sync': syncGymBase(true); break;
-    case 'gym-group': ui.gymG = el.dataset.g; render(); break;
+    case 'catalog-group':
+    case 'gym-group': {
+      ui[act === 'gym-group' ? 'gymG' : 'catalogGroup'] = el.dataset.g;
+      render();
+      const selected = `[data-act="${act}"][aria-pressed="true"]`;
+      $(selected)?.focus();
+      break;
+    }
     case 'cal-month': { const d = calBase(); d.setMonth(d.getMonth() + +el.dataset.d); ui.calMonth = d; render(); break; }
     case 'cal-day': calDay(el.dataset.day); break;
     case 'gym-import': pickFile('application/json,.json', importMachines); break;
@@ -3165,7 +3290,7 @@ document.addEventListener('click', (ev) => {
       next?.scrollIntoView({ block: 'center' });
       break;
     }
-    case 'exercise-info': exerciseInfo(el.dataset.name); break;
+    case 'exercise-info': exerciseInfo(el.dataset.name, el.dataset.machine); break;
     case 'new-exercise': exercisePicker((name) => exerciseInfo(name), 'Своё упражнение'); break;
     case 'apply-sug': {
       const prev = L.previousEntry(doneWs(), E.name, w.date, w.id);
@@ -3247,13 +3372,14 @@ document.addEventListener('input', (ev) => {
   const el = ev.target;
   if (cloudConfig && !cloud?.user()) return;
   if (el.id === 'ai-input') { aiState.draft = el.value; autoGrow(); return; }
-  if (el.id === 'catalog-search') { ui.catalogQuery = el.value; filterCatalog(el.value); return; }
-  if (el.id === 'gym-q') {
-    ui.gymQ = el.value;
-    const q = el.value.trim().toLowerCase();
-    let n = 0;
-    for (const c of document.querySelectorAll('#gym-grid .gym-card')) { const ok = !q || c.dataset.hay.includes(q); c.hidden = !ok; if (ok) n++; }
-    const none = $('#gym-none'); if (none) none.hidden = n > 0;
+  if (el.id === 'catalog-search' || el.id === 'catalog-type') {
+    ui[el.id === 'catalog-search' ? 'catalogQuery' : 'catalogType'] = el.value;
+    filterLibrary('#catalog-empty', ui.catalogQuery, ui.catalogType);
+    return;
+  }
+  if (el.id === 'gym-q' || el.id === 'gym-type' || el.id === 'gym-brand') {
+    ui[{ 'gym-q': 'gymQ', 'gym-type': 'gymType', 'gym-brand': 'gymBrand' }[el.id]] = el.value;
+    filterLibrary('#gym-none', ui.gymQ, ui.gymType, ui.gymBrand);
     return;
   }
   if (el.dataset.b && ui.draft) {

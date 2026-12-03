@@ -615,11 +615,22 @@ body.chat-mode.kb .ai-composer { padding-bottom: 8px; }
 .media-slide { flex: 0 0 100%; min-width: 0; margin: 0; position: relative; aspect-ratio: 16 / 10; overflow: hidden; border-radius: 16px; background: var(--card2); scroll-snap-align: start; }
 .media-slide img, .media-slide video { width: 100%; height: 100%; object-fit: contain; background: var(--card2); display: block; border-radius: 0; }
 .media-slide figcaption { position: absolute; left: 10px; bottom: 10px; padding: 5px 9px; border-radius: 999px; color: var(--fg); background: var(--material); backdrop-filter: blur(12px); font-size: 12px; line-height: 1.2; pointer-events: none; }
+.media-play { position: absolute; top: 8px; right: 8px; }
+.media-play.btn.secondary { background: var(--card); }
+.media-status { position: absolute; inset: auto 8px 38px; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; padding: 6px 10px; border-radius: 12px; background: var(--card); color: var(--fg); }
+.media-status p { margin: 0; }
+.media-status > button { flex: none; }
 .media-gallery.single { overflow: hidden; }
 .media-options { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px; margin-top: 6px; border-radius: 16px; background: var(--card2); }
 .media-options button { min-height: 44px; border: 0; border-radius: 12px; background: transparent; color: var(--fg); font: 600 14px var(--font); cursor: pointer; }
 .media-options button[aria-pressed="true"] { background: var(--band); color: var(--accent); }
 .media-gallery:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
+.m-ex-link { border: 0; background: none; text-align: start; color: inherit; font: inherit; min-height: 44px; padding: 0; }
+.m-ex-link > span { display: block; }
+.library-facets { display: flex; flex-wrap: wrap; gap: 8px 12px; }
+.library-facets label { display: flex; gap: 6px; align-items: center; min-width: 0; max-width: 100%; color: var(--muted); font-size: 14px; }
+.library-facets select { min-width: 0; max-width: 100%; min-height: 44px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); color: var(--fg); font: inherit; }
+[data-library-group] > .section-caption { margin-bottom: 8px; }
 .gym-photo { width: 100%; max-height: 280px; object-fit: contain; background: #f1f1f1; border-radius: 14px; display: block; }
 .gym-found { display: flex; align-items: center; gap: 8px; color: var(--green); font-weight: 600; }
 .gym-found svg { width: 20px; height: 20px; }

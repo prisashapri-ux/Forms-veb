@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/logic.js';
 
+test('поиск по каталогу принимает е и ё в обоих регистрах и в составном запросе', () => {
+  for (const query of ['ТРЕНАЖЕР', 'тренажёр', '  НОСКИ   подъем  ']) {
+    assert.equal(L.matchesCatalogQuery('Тренажёр · Подъём на носки', query), true);
+  }
+  assert.equal(L.matchesCatalogQuery('Тренажёр · Подъём на носки', 'подъем штанги'), false);
+});
+
+test('подтверждённые тип и производитель оборудования сохраняются при обмене файлами', () => {
+  const json = L.machinesFile([{ id: 'synthetic', name: 'Блочная тяга', type: '  Блочный  ', brand: '  Пример  ' }]);
+  const [machine] = L.mergeMachines([], json).machines;
+  assert.equal(machine.type, 'Блочный');
+  assert.equal(machine.brand, 'Пример');
+  const [legacy] = L.machinesFile([{ id: 'legacy', name: 'Гантели' }]).machines;
+  assert.equal(legacy.type, undefined);
+  assert.equal(legacy.brand, undefined);
+});
+
 test('невыполненные подходы не попадают в статистику и сводку ИИ', () => {
   const e = { name: 'Жим', sets: [{ weight: 50, reps: 10, isDone: true }, { weight: 80, reps: 10, isDone: false }] };
   const w = { date: '2026-11-01T12:00:00Z', exercises: [e] };

@@ -575,12 +575,22 @@ export function cleanTemplate(t) {
   return { id, kind: 'gym', title, items };
 }
 
+/** Е и ё совпадают только при поиске. Имена упражнений в записях остаются ключами истории. */
+export function matchesCatalogQuery(text, query) {
+  const normalize = (value) => value.normalize('NFC').toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  if (!query.trim()) return true;
+  const searchable = normalize(text);
+  return normalize(query.trim()).split(/\s+/).every((word) => searchable.includes(word));
+}
+
 /** Тренажёр из «Моего зала»: фото-миниатюра, упражнение и свои настройки (сиденье, валик). */
 export function cleanMachine(m) {
   if (!m || typeof m !== 'object') return null;
   const name = String(m.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!name) return null;
   const photo = typeof m.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(m.photo) && m.photo.length < 300000 ? m.photo : null;
+  const type = typeof m.type === 'string' ? m.type.trim().slice(0, 40) : '';
+  const brand = typeof m.brand === 'string' ? m.brand.trim().slice(0, 40) : '';
   return {
     id: typeof m.id === 'string' && /^[\w-]{1,40}$/.test(m.id) ? m.id : uid(), name,
     exercise: String(m.exercise || name).replace(/\s+/g, ' ').trim().slice(0, 60) || name,
@@ -590,7 +600,8 @@ export function cleanMachine(m) {
     ...(m.barMode === 'plates' ? { barMode: 'plates' } : {}),
     photo, created: Number.isFinite(m.created) ? m.created : Date.now(),
     ...(m.about ? { about: String(m.about).trim().slice(0, 400) } : {}),
-    ...(m.brand ? { brand: String(m.brand).trim().slice(0, 40) } : {}),
+    ...(type ? { type } : {}),
+    ...(brand ? { brand } : {}),
     ...(m.ddx ? { ddx: String(m.ddx).replace(/\D/g, '').slice(0, 6) } : {}),
     ...(Array.isArray(m.exercises) && m.exercises.length ? { exercises: m.exercises.filter((x) => x && typeof x.name === 'string' && x.name.trim()).slice(0, 30).map((x) => ({
       name: x.name.replace(/\s+/g, ' ').trim().slice(0, 80), muscle: String(x.muscle || '').trim().slice(0, 60), group: GROUPS[x.group] ? x.group : 'other',

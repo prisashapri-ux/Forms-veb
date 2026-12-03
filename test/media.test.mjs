@@ -27,3 +27,18 @@ test('reduced motion leaves animation under explicit user control', () => {
   assert.doesNotMatch(html, / autoplay/);
   assert.equal(animationVideoMarkup('anim-row.mp4', 'Тяга', { reducedMotion: true, decorative: true }), '');
 });
+
+test('3D gallery keeps the machine photo as its poster and offers a retry', () => {
+  const html = mediaGalleryMarkup({ name: 'Гребной тренажёр', photo: 'photo.jpg', animation: 'anim-row.mp4' });
+  assert.match(html, /<video[^>]+poster="photo\.jpg"/);
+  assert.match(html, /<[^>]+role="status"[^>]*>/);
+  assert.match(html, /<button[^>]*>Повторить<\/button>/);
+});
+
+test('3D gallery provides manual playback for both motion preferences', () => {
+  for (const reducedMotion of [false, true]) {
+    const html = mediaGalleryMarkup({ name: 'Гребной тренажёр', animation: 'anim-row.mp4', reducedMotion });
+    assert.match(html, /<button[^>]*>Воспроизвести<\/button>/);
+    assert.doesNotMatch(html, / autoplay/);
+  }
+});
