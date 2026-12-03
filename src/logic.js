@@ -841,6 +841,16 @@ export function mergeMeasurements(existing, incoming) {
   return { list: [...existing.filter((m) => !updates.has(m.day)), ...updates.values()].sort((a, b) => a.day.localeCompare(b.day)), added };
 }
 
+export function measurementsInPeriod(measurements, period) {
+  if (period === 'all') return measurements;
+  if (typeof period === 'number') {
+    if (!measurements.length) return [];
+    const cutoff = Date.parse(measurements.at(-1).day) - (period - 1) * DAY_MS;
+    return measurements.filter((m) => Date.parse(m.day) >= cutoff);
+  }
+  return measurements.filter((m) => m.day >= period.start && m.day <= period.end);
+}
+
 export const SEGMENTS_ORDER = ['leftArm', 'trunk', 'rightArm', 'leftLeg', 'rightLeg'];
 
 /**

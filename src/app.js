@@ -77,7 +77,8 @@ const TIP_ICON = { progress: 'trend', recovery: 'moon', balance: 'scaleBal', bod
 
 // ───────── Состояние ─────────
 let state = L.emptyState();
-const ui = { gymQ: '', gymG: '', gymType: '', gymBrand: '', catalogQuery: '', catalogGroup: '', catalogType: '', libraryScroll: {}, calMonth: null, bodyMetric: 'weight', segMode: 'muscle', period: 28, timer: null, pdfjs: null };
+const ui = { gymQ: '', gymG: '', gymType: '', gymBrand: '', catalogQuery: '', catalogGroup: '', catalogType: '',
+  libraryScroll: {}, calMonth: null, bodyMetric: 'weight', segMode: null, period: 28, timer: null, pdfjs: null };
 
 let cloud = null;
 let cloudGym = null;
@@ -456,14 +457,23 @@ function delta(metric, value, prev) {
   if (value == null || prev == null) return '';
   const d = value - prev;
   const info = METRIC_INFO[metric];
-  if (info.noise != null && Math.abs(d) < info.noise) return `<span class="delta noise" title="В пределах погрешности InBody">≈ ${signed(d, info.digits)}</span>`;
+  const unit = metric === 'fatPercent' ? 'п. п.' : info.unit;
+  const difference = `${signed(d, info.digits)}${unit ? ` ${unit}` : ''}`;
   if (Math.abs(d) < 1e-9) return '<span class="delta flat">без изменений</span>';
-  const cls = info.better == null ? 'flat' : (d > 0) === info.better ? 'good' : 'bad';
-  return `<span class="delta ${cls}">${d > 0 ? '▲' : '▼'} ${signed(d, info.digits)}</span>`;
+  return `<span class="delta flat">${difference}</span>`;
 }
 
-function seriesFor(metric) {
-  return state.measurements.filter((m) => m.values[metric] != null).map((m) => ({ date: m.day, value: m.values[metric], partial: m.isPartial || !!m.source }));
+function seriesFor(metric, measurements) {
+  return measurements.filter((m) => Number.isFinite(m.values[metric])).map((m) => ({ date: m.day, value: m.values[metric], partial: m.isPartial, measurement: m }));
+}
+
+function bodyChart(points, metric, options = {}) {
+  if (!points.length) return '<p class="premium-notice">За этот период нет данных по показателю.</p>';
+  const info = METRIC_INFO[metric];
+  return lineChart(points, { label: info.title, ...options, pointDetails: ({ measurement, value }) => ({
+    label: `${fmtDay(measurement.day)}${measurementTime(measurement)} · ${metricValue(value, metric)} · ${measurementSource(measurement)}`,
+    day: measurement.day, index: state.measurements.indexOf(measurement),
+  }) });
 }
 
 function trendLine(points) {
@@ -473,47 +483,85 @@ function trendLine(points) {
 }
 
 function viewBody() {
-  const previous = viewBodyDetails();
+  const measurements = state.measurements.filter((m) => L.isCalendarDay(m.day)).sort((a, b) => a.day.localeCompare(b.day));
+  const period = ui.bodyDays || 31;
+  const periodMeasurements = L.measurementsInPeriod(measurements, ui.bodyRange || period);
+  const previous = viewBodyDetails(measurements, periodMeasurements);
   const types = [['weight', 'Вес'], ['muscleMass', 'Мышцы'], ['fatPercent', 'Жир']];
   const stats = types.map(([metric, label]) => {
-    const points = seriesFor(metric);
-    const value = points.at(-1)?.value;
-    const prior = points.at(-2)?.value;
-    const change = value != null && prior != null ? `${signed(value - prior, 1)} ${METRIC_INFO[metric].unit}` : '—';
+    const points = seriesFor(metric, measurements);
+    const point = points.at(-1);
+    const prior = point && [...points].reverse().find((p) => p.date < point.date)?.value;
+    const info = METRIC_INFO[metric];
     return `<button class="premium-card premium-stat" data-act="body-metric" data-m="${metric}" aria-pressed="${ui.bodyMetric === metric}">
-      <span class="premium-label">${label}</span><strong>${value == null ? '—' : num(value, 1)}${value != null && metric === 'fatPercent' ? '%' : ''}</strong><em>${change}</em></button>`;
+      <span class="premium-label">${label}</span><strong>${point ? `${num(point.value, info.digits)} <small>${info.unit}</small>` : '—'}</strong>
+      ${point ? `<span class="premium-label">${fmtDay(point.date)}</span>${delta(metric, point.value, prior)}` : ''}</button>`;
   }).join('');
-  const period = ui.bodyDays || 31;
-  const points = seriesFor(ui.bodyMetric);
-  const last = points.at(-1);
-  const recent = last ? points.filter((point) => L.daysBetween(point.date, last.date) < period) : [];
-  const measurement = state.measurements.at(-1);
+  const points = seriesFor(ui.bodyMetric, periodMeasurements);
+  const measurement = measurements.at(-1);
   const label = ui.bodyMetric === 'weight' ? 'Динамика веса' : METRIC_INFO[ui.bodyMetric].title;
   return {
     ...premiumHeader('Прогресс'),
     html: `${progressNav('body')}${demoBanner()}<div class="premium-stats">${stats}</div>
       <section class="premium-card premium-panel premium-graph">
-        <div class="premium-row"><h2>${esc(label)}</h2><select id="premium-body-period" aria-label="Период графика">
-          <option value="31" ${period === 31 ? 'selected' : ''}>Месяц</option><option value="7" ${period === 7 ? 'selected' : ''}>Неделя</option></select></div>
-        ${recent.length ? lineChart(recent, { height: 145, area: false, label }) : '<p class="premium-notice">Добавь замер, чтобы увидеть динамику.</p>'}</section>
+        <div class="premium-row"><h2>${esc(label)}</h2><select id="premium-body-period" aria-label="Период замеров">
+          <option value="31" ${!ui.bodyRange && period === 31 ? 'selected' : ''}>Месяц</option><option value="7" ${!ui.bodyRange && period === 7 ? 'selected' : ''}>Неделя</option>
+          <option value="all" ${!ui.bodyRange && period === 'all' ? 'selected' : ''}>Все даты</option><option value="range" ${ui.bodyRange ? 'selected' : ''}>Диапазон</option></select></div>
+        ${ui.bodyRange ? `<button class="text-btn" data-act="body-range">${fmtDay(ui.bodyRange.start)} — ${fmtDay(ui.bodyRange.end)}</button>` : ''}
+        ${measurement ? bodyChart(points, ui.bodyMetric, { height: 145, label }) : '<p class="premium-notice">Добавь замер, чтобы увидеть динамику.</p>'}</section>
       <section class="premium-card premium-panel"><div class="premium-row"><div><h2>InBody</h2>
-        <p class="premium-label">${measurement ? `Последний замер · ${fmtDay(measurement.day, false)}` : 'Замеров пока нет'}</p></div>
-        <span class="premium-label premium-report-arrow" aria-hidden="true"><svg class="premium-svg" viewBox="0 0 24 24"><path d="M7 17 17 7M7 7h10v10"/></svg></span></div>
+        <p class="premium-label">${measurement ? `Последний замер · ${fmtDay(measurement.day)}${measurementTime(measurement)} · ${measurementSource(measurement)}` : 'Замеров пока нет'}</p></div></div>
         <button class="premium-primary" data-act="import-pdf">Импорт PDF InBody</button>
-        <button class="btn secondary block" data-act="weigh-in">Записать вес</button></section>
+        <button class="btn secondary block" data-act="weigh-in">Записать вес</button>
+        ${measurement ? '<button class="btn ghost block" data-act="body-history">История замеров</button>' : ''}</section>
       <details class="premium-card premium-more" ${ui.bodyDetails ? 'open' : ''}><summary>${measurement ? 'Замеры и подробные показатели' : 'Другие способы начать'}</summary><div>${previous.html}</div></details>`,
     after: () => {
       const details = $('.premium-more');
       details.addEventListener('toggle', () => { ui.bodyDetails = details.open; });
       $('#premium-body-period').addEventListener('change', (event) => {
-        ui.bodyDays = Number(event.target.value); render(); $('#premium-body-period').focus({ preventScroll: true });
+        const value = event.target.value;
+        if (value === 'range') {
+          event.target.value = ui.bodyRange ? 'range' : String(period);
+          bodyRangeSheet(measurements);
+          return;
+        }
+        ui.bodyRange = null; ui.bodyDays = value === 'all' ? value : Number(value); ui.bodyLimit = 12;
+        render(); $('#premium-body-period').focus({ preventScroll: true });
       });
     },
   };
 }
 
-function viewBodyDetails() {
-  const ms = state.measurements;
+function bodyRangeSheet(measurements) {
+  const range = ui.bodyRange || { start: measurements[0]?.day || dayKey(), end: measurements.at(-1)?.day || dayKey() };
+  openSheet({
+    title: 'Диапазон замеров',
+    body: `<form class="card stack" id="body-range-form" novalidate>
+      <div class="field"><label for="body-start">Дата начала</label><input type="date" id="body-start" name="start" value="${range.start}" required aria-describedby="body-range-error"></div>
+      <div class="field"><label for="body-end">Дата окончания</label><input type="date" id="body-end" name="end" value="${range.end}" required aria-describedby="body-range-error"></div>
+      <p class="form-error" id="body-range-error" role="status" hidden></p>
+      <button class="btn block" type="submit">Применить</button><button class="btn secondary block" type="button" data-reset>Сбросить</button></form>`,
+    onOpen: (sheet) => {
+      const form = $('#body-range-form', sheet);
+      const apply = (value) => {
+        ui.bodyRange = value; ui.bodyDays = 31; ui.bodyLimit = 12;
+        closeSheet(); render(); $('#premium-body-period').focus({ preventScroll: true });
+      };
+      form.addEventListener('submit', (event) => {
+        event.preventDefault();
+        const { start, end } = Object.fromEntries(new FormData(form));
+        if (L.isCalendarDay(start) && L.isCalendarDay(end) && start <= end) { apply({ start, end }); return; }
+        const error = $('#body-range-error', form);
+        error.textContent = 'Укажи обе даты. Дата начала должна быть не позже даты окончания.';
+        error.hidden = false;
+        (L.isCalendarDay(start) ? form.elements.end : form.elements.start).focus();
+      });
+      $('[data-reset]', form).addEventListener('click', () => apply(null));
+    },
+  });
+}
+
+function viewBodyDetails(ms, periodMeasurements) {
   const gear = `<button class="icon-btn" data-act="go" data-to="settings" aria-label="Настройки">${icon.gear}</button>`;
   const importBtn = `<button class="icon-btn" data-act="import-pdf" aria-label="Загрузить отчёт InBody">${icon.upload}</button>`;
   if (!ms.length) {
@@ -531,28 +579,27 @@ function viewBodyDetails() {
         <button class="btn secondary block" data-act="import-backup">Загрузить резервную копию</button></section>`,
     };
   }
-  const full = latestFull();
-  const latest = ms.at(-1);
+  const full = [...ms].reverse().find((m) => !m.isPartial && !m.source);
   const prevOf = (metric, before) => [...ms].reverse().find((m) => m.day < before && m.values[metric] != null)?.values[metric];
-  const ref = full || latest;
   const CARD_LOOK = { weight: [icon.scale, 'var(--purple)'], muscleMass: [icon.bolt, 'var(--orange)'], fatPercent: [icon.drop, 'var(--teal)'], fatMass: [icon.drop, 'var(--indigo)'] };
   const metric = ui.bodyMetric;
   const cards = ['weight', 'muscleMass', 'fatPercent', 'fatMass'].map((m) => {
     const src = [...ms].reverse().find((x) => x.values[m] != null);
     if (!src) return '';
     const v = src.values[m];
-    const tr = trendLine(seriesFor(m));
+    const points = seriesFor(m, ms);
+    const tr = trendLine(points);
     const [ic, col] = CARD_LOOK[m];
     return `<button class="metric ${m === metric ? 'on' : ''}" style="--accent:${col}" aria-pressed="${m === metric}" data-act="body-metric" data-m="${m}">
       <span class="label">${ic}${METRIC_INFO[m].title}</span>
       <span class="value">${num(v, METRIC_INFO[m].digits)}<small>${METRIC_INFO[m].unit === '%' ? '%' : METRIC_INFO[m].unit}</small></span>
-      ${sparkline(seriesFor(m).slice(-10), col)}
+      ${sparkline(points.slice(-10), col)}
       ${delta(m, v, prevOf(m, src.day)) || '<span class="delta flat">первый замер</span>'}
       ${tr != null ? `<span class="delta flat">тренд ${signed(tr, 1)} ${METRIC_INFO[m].unit}/мес</span>` : ''}
     </button>`;
   }).join('');
 
-  const pts = seriesFor(metric);
+  const pts = seriesFor(metric, periodMeasurements);
   const range = [...ms].reverse().find((m) => m.ranges?.[metric])?.ranges[metric];
   let tl = null;
   const slope = L.monthlySlope(pts.filter((p) => L.daysBetween(p.date, new Date()) <= 120));
@@ -564,11 +611,11 @@ function viewBodyDetails() {
     tl = [{ date: new Date(first), value: my - perDay * mx }, { date: new Date(last), value: my + perDay * (span - mx) }];
   }
   const available = Object.keys(METRIC_INFO).filter((m) => ms.some((x) => x.values[m] != null));
-  const chart = `<section class="card">
+  const chart = `<section class="card" id="body-detail-chart">
     <h2>${METRIC_INFO[metric].title}<span class="aside">${pts.length} ${plural(pts.length, 'замер', 'замера', 'замеров')}</span></h2>
     <div class="chips" role="group" aria-label="Показатель состава тела">${available.map((m) => `<button class="chip ${m === metric ? 'on' : ''}" aria-pressed="${m === metric}" data-act="body-metric" data-m="${m}">${METRIC_INFO[m].short}</button>`).join('')}</div>
-    <div style="margin-top:10px">${lineChart(pts, { band: range, trendLine: tl, label: METRIC_INFO[metric].title })}</div>
-    <div class="legend">${range ? `<span style="--c:var(--accent-soft)">норма ${num(range.min)}–${num(range.max)}</span>` : ''}${pts.some((p) => p.partial) ? '<span style="--c:var(--fill2)">пустые точки: из таблицы истории</span>' : ''}${tl ? '<span style="--c:var(--muted)">пунктир: тренд</span>' : ''}</div>
+    <div style="margin-top:10px">${bodyChart(pts, metric, { band: range, trendLine: tl })}</div>
+    <div class="legend">${range && pts.length ? `<span style="--c:var(--accent-soft)">норма ${num(range.min)}–${num(range.max)} ${METRIC_INFO[metric].unit}</span>` : ''}${pts.some((p) => p.partial) ? '<span style="--c:var(--fill2)">пустые точки из таблицы истории</span>' : ''}${tl ? '<span style="--c:var(--muted)">пунктир: тренд</span>' : ''}</div>
   </section>`;
 
   let norms = '';
@@ -584,29 +631,36 @@ function viewBodyDetails() {
   }
 
   let segs = '';
-  const segSrc = [...fullMeasurements()].reverse().find((m) => Object.keys(m.segmentMuscle || {}).length);
-  if (segSrc) {
-    const data = ui.segMode === 'muscle' ? segSrc.segmentMuscle : segSrc.segmentFat;
+  const reports = [...ms].reverse().filter((m) => !m.isPartial && !m.source);
+  const segSources = {
+    muscle: reports.find((m) => Object.keys(m.segmentMuscle || {}).length),
+    fat: reports.find((m) => Object.keys(m.segmentFat || {}).length),
+  };
+  if (segSources.muscle || segSources.fat) {
+    const mode = ui.segMode || (segSources.muscle ? 'muscle' : 'fat');
+    const segSrc = segSources[mode];
+    const data = mode === 'muscle' ? segSrc?.segmentMuscle : segSrc?.segmentFat;
     const cells = L.SEGMENTS_ORDER.map((s) => {
       const v = data?.[s];
       return `<div class="seg-cell ${s}">${s === 'trunk' ? `<svg class="silhouette" viewBox="0 0 64 64" aria-hidden="true"><circle cx="32" cy="10" r="6" fill="currentColor"/><path d="M20 22h24l-3 20h-4l-2 18h-6l-2-18h-4z" fill="currentColor" opacity="0.85"/><path d="M20 22l-7 18M44 22l7 18" stroke="currentColor" stroke-width="5" stroke-linecap="round" opacity="0.5"/></svg>` : ''}<span class="t">${L.SEGMENT_TITLES[s]}</span><span class="v">${v ? `${num(v.kg, 2)} кг` : '—'}</span>
         ${v?.percent != null ? `<span class="small muted tabular">${num(v.percent, 1)}% нормы</span>` : ''}${v?.status ? `<span><span class="badge ${v.status}">${L.STATUS_TITLES[v.status]}</span></span>` : ''}</div>`;
     }).join('');
-    const sm = segSrc.segmentMuscle;
+    const sm = segSrc?.segmentMuscle;
     const notes = [];
     for (const [a, b, t] of [['leftArm', 'rightArm', 'Руки'], ['leftLeg', 'rightLeg', 'Ноги']]) {
-      if (sm?.[a] && sm?.[b]) {
+      if (Number.isFinite(sm?.[a]?.kg) && Number.isFinite(sm?.[b]?.kg) && Math.max(sm[a].kg, sm[b].kg) > 0) {
         const diff = Math.abs(sm[a].kg - sm[b].kg) / Math.max(sm[a].kg, sm[b].kg) * 100;
-        notes.push(`${t}: разница сторон ${num(diff, 0)}%${diff >= 6 ? ', стоит подтянуть слабую' : ', в пределах обычного'}`);
+        notes.push(`${t} · разница сторон ${num(diff, 0)}%`);
       }
     }
-    segs = `<section class="card"><h2>Сегменты<span class="aside">${fmtDay(segSrc.day)}</span></h2>
-      <div class="seg" role="group" aria-label="Сегменты состава тела" style="margin-bottom:12px"><button class="${ui.segMode === 'muscle' ? 'on' : ''}" aria-pressed="${ui.segMode === 'muscle'}" data-act="seg-mode" data-m="muscle">Мышцы</button><button class="${ui.segMode === 'fat' ? 'on' : ''}" aria-pressed="${ui.segMode === 'fat'}" data-act="seg-mode" data-m="fat">Жир</button></div>
-      <div class="body-map">${cells}</div>${ui.segMode === 'muscle' && notes.length ? `<div class="side-note">${notes.join('. ')}.</div>` : ''}</section>`;
+    segs = `<section class="card"><h2>Сегменты${segSrc ? `<span class="aside">${fmtDay(segSrc.day)}</span>` : ''}</h2>
+      <div class="seg" role="group" aria-label="Сегменты состава тела" style="margin-bottom:12px"><button class="${mode === 'muscle' ? 'on' : ''}" aria-pressed="${mode === 'muscle'}" data-act="seg-mode" data-m="muscle">Мышцы</button><button class="${mode === 'fat' ? 'on' : ''}" aria-pressed="${mode === 'fat'}" data-act="seg-mode" data-m="fat">Жир</button></div>
+      ${segSrc ? `<div class="body-map">${cells}</div>` : '<p class="premium-notice">По этой группе сегментов нет данных.</p>'}
+      ${mode === 'muscle' && notes.length ? `<div class="side-note">${notes.join('. ')}.</div>` : ''}</section>`;
   }
 
   let goals = '';
-  if (full && (full.values.bmr || full.dailyCalories || full.idealWeight)) {
+  if (full) {
     const kv = [
       ['Обмен веществ', full.values.bmr != null ? `${num(full.values.bmr, 0)} ккал` : null],
       ['Суточная норма', full.dailyCalories != null ? `${num(full.dailyCalories, 0)} ккал` : null],
@@ -615,35 +669,42 @@ function viewBodyDetails() {
       ['До идеала: жир', full.toIdealFat != null ? `${signed(full.toIdealFat)} кг` : null],
       ['До идеала: мышцы', full.toIdealMuscle != null ? `${signed(full.toIdealMuscle)} кг` : null],
     ].filter((x) => x[1]);
-    goals = `<section class="card"><h2>Обмен и цели</h2><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></section>`;
+    if (kv.length) goals = `<section class="card"><h2>Обмен и цели<span class="aside">${fmtDay(full.day)}</span></h2><dl class="kv">${kv.map(([k, v]) => `<dt>${k}</dt><dd>${v}</dd>`).join('')}</dl></section>`;
   }
 
-  const list = [...ms].reverse().slice(0, 12).map((m) => `<button class="item" data-act="measurement" data-day="${m.day}">
+  const limit = ui.bodyLimit || 12;
+  const list = [...periodMeasurements].reverse().slice(0, limit).map((m) => {
+    const value = m.values[metric];
+    const change = value == null ? '' : delta(metric, value, prevOf(metric, m.day)) || '<span class="delta flat">первый замер</span>';
+    return `<button class="item" data-act="measurement" data-day="${m.day}" data-index="${state.measurements.indexOf(m)}">
       <div class="grow"><div class="title">${fmtDay(m.day)}${measurementTime(m)}</div><div class="sub">${measurementSource(m)}</div></div>
-      <span class="value">${metricValue(m.values.weight, 'weight')}</span>${icon.chev}</button>`).join('');
+      <span class="body-history-value"><span class="value">${value == null ? 'Нет данных' : metricValue(value, metric)}</span>${change}</span>${icon.chev}</button>`;
+  }).join('');
 
   const backupNudge = !state.demo && (state.workouts.length + state.measurements.length) > 3 && (!state.settings.lastBackup || L.daysBetween(state.settings.lastBackup, new Date()) > 14)
     ? banner('Сохрани резервную копию, чтобы перенести дневник или восстановить данные.', '<button class="btn small secondary" data-act="export">Сохранить</button>', icon.upload, 'var(--blue)') : '';
 
   // Сводка: оценка InBody кольцом и мышцы/жир относительно нормы.
   const score = full?.values.score;
-  const normFrac = (k) => { const r = full?.ranges?.[k], v = full?.values[k]; return r && v != null ? Math.min(1, v / r.max) : 0; };
-  const summary = `<section class="card rings-card">
-      ${rings([{ frac: score != null ? score / 100 : 0, color: 'var(--purple)' }, { frac: normFrac('muscleMass'), color: 'var(--orange)' }, { frac: normFrac('fatMass'), color: 'var(--teal)' }], { label: 'Сводка последнего замера' })}
+  const normFrac = (k) => { const r = full?.ranges?.[k], v = full?.values[k]; return r?.max > 0 && v != null ? Math.min(1, v / r.max) : 0; };
+  const summary = full && ['score', 'muscleMass', 'fatPercent'].some((m) => full.values[m] != null) ? `<section class="card rings-card">
+      ${rings([{ frac: score != null ? score / 100 : 0, color: 'var(--purple)' }, { frac: normFrac('muscleMass'), color: 'var(--orange)' }, { frac: normFrac('fatPercent'), color: 'var(--teal)' }], { label: 'Сводка последнего отчёта InBody' })}
       <div class="ring-legend">
         <div><div class="l" style="color:var(--purple)">Оценка InBody</div><div class="v">${score != null ? num(score, 0) : '—'}<small> / 100</small></div></div>
-        <div><div class="l" style="color:var(--orange)">Мышцы</div><div class="v">${metricValue(ref.values.muscleMass, 'muscleMass')}</div></div>
-        <div><div class="l" style="color:var(--teal)">Жир</div><div class="v">${ref.values.fatPercent != null ? `${num(ref.values.fatPercent, 1)}<small> %</small>` : '—'}</div></div>
+        <div><div class="l" style="color:var(--orange)">Мышцы</div><div class="v">${metricValue(full.values.muscleMass, 'muscleMass')}</div></div>
+        <div><div class="l" style="color:var(--teal)">Жир</div><div class="v">${metricValue(full.values.fatPercent, 'fatPercent')}</div></div>
       </div></section>
-      <p class="footnote">Последний замер ${fmtDay(ref.day)}${ref.conditions ? `, ${conditionsText(ref.conditions)}` : ''}. Внешнее кольцо: оценка, два других: мышцы и жир от верхней границы нормы.</p>`;
+      <p class="footnote">Отчёт InBody · ${fmtDay(full.day)}${measurementTime(full)}${full.conditions ? ` · ${conditionsText(full.conditions)}` : ''}. Кольца мышц и жира показывают долю от верхней границы диапазона отчёта.</p>` : '';
 
   return {
     title: 'Прогресс', top: topTitle('Прогресс', `${importBtn}${gear}`),
     html: `${backupNudge}${summary}
       <div class="section-title">Показатели</div>
       <div class="grid2">${cards}</div>${chart}${norms}${segs}${goals}
-      <div class="section-title">Замеры</div>
-      <section class="card list">${list}</section>
+      <section id="body-history" class="card" aria-labelledby="body-history-heading">
+        <h2 id="body-history-heading" tabindex="-1">Замеры<span class="aside">${METRIC_INFO[metric].title}</span></h2>
+        ${list ? `<div class="list">${list}</div>` : '<p class="premium-notice">За этот период нет замеров.</p>'}
+        ${periodMeasurements.length > limit ? '<button class="btn ghost block" data-act="body-more">Показать ещё замеры</button>' : ''}</section>
       <button class="btn block" data-act="import-pdf">${icon.upload} Загрузить новый отчёт</button>`,
   };
 }
@@ -665,16 +726,21 @@ function measurementTime(m) {
   return L.isMeasurementTime(m.time) ? ` · ${m.time}` : '';
 }
 
-function measurementSheet(day) {
-  const m = state.measurements.find((x) => x.day === day);
+function measurementSheet(day, index) {
+  const selected = state.measurements[index];
+  const m = selected?.day === day ? selected : state.measurements.find((x) => x.day === day);
   if (!m) return;
   const rows = Object.keys(METRIC_INFO).filter((k) => m.values[k] != null).map((k) => `<dt>${METRIC_INFO[k].title}</dt><dd>${metricValue(m.values[k], k)}</dd>`).join('');
+  const metric = ui.bodyMetric;
+  const prior = state.measurements.filter((x) => x.day < m.day && x.values[metric] != null).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
+  const change = m.values[metric] == null ? 'Нет данных' : delta(metric, m.values[metric], prior?.values[metric]) || 'первый замер';
   openSheet({
     title: `${fmtDay(m.day)}${measurementTime(m)}`, left: 'Закрыть',
-    body: `<div class="card"><p class="small muted">${measurementSource(m)}</p><dl class="kv">${rows}</dl>${m.conditions ? `<p class="small muted" style="margin:10px 0 0">Условия: ${conditionsText(m.conditions)}</p>` : ''}${m.isPartial ? '<p class="small muted" style="margin:10px 0 0">Неполный замер: взят из таблицы истории в более позднем отчёте.</p>' : ''}</div>
+    body: `<div class="card"><p class="small muted">${measurementSource(m)}</p><dl class="kv">${rows}</dl>
+      <p class="small muted" style="margin:10px 0 0">${METRIC_INFO[metric].title} · ${change}</p>${m.conditions ? `<p class="small muted" style="margin:10px 0 0">Условия: ${conditionsText(m.conditions)}</p>` : ''}${m.isPartial ? '<p class="small muted" style="margin:10px 0 0">Неполный замер: взят из таблицы истории в более позднем отчёте.</p>' : ''}</div>
       <button class="btn danger block" data-del>Удалить замер</button>`,
     onOpen: (el) => el.querySelector('[data-del]').addEventListener('click', () => {
-      state.measurements = state.measurements.filter((x) => x.day !== day);
+      state.measurements = state.measurements.filter((x) => x !== m);
       save(); closeSheet(); render(); toast('Замер удалён');
     }),
   });
@@ -767,7 +833,8 @@ function previewReport(report) {
   const exists = state.demo ? null : state.measurements.find((m) => m.day === report.date);
   const keys = ['weight', 'muscleMass', 'fatPercent', 'fatMass', 'score', 'water', 'protein', 'bone', 'visceralFat', 'bmi', 'fatFreeMass', 'bmr'];
   const rows = keys.filter((k) => report.values[k] != null).map((k) => `<dt>${METRIC_INFO[k].title}</dt><dd>${metricValue(report.values[k], k)}</dd>`).join('');
-  const segN = Object.keys(report.segmentMuscle).length;
+  const segN = Math.max(Object.keys(report.segmentMuscle).length, Object.keys(report.segmentFat).length);
+  const profile = [report.age != null ? `${report.age} лет` : '', report.heightCm != null ? `${num(report.heightCm, 0)} см` : ''].filter(Boolean).join(' · ');
   const condHtml = () => `
     <div class="seg" role="radiogroup" aria-label="Время замера">${['morning', 'day', 'evening'].map((t) => `<button class="${cond.timeOfDay === t ? 'on' : ''}" data-cond-time="${t}">${TIME_TITLES[t][0].toUpperCase() + TIME_TITLES[t].slice(1)}</button>`).join('')}</div>
     <label class="toggle-row"><span class="grow">Натощак</span><input type="checkbox" class="switch" id="cond-fasted" ${cond.fasted ? 'checked' : ''}></label>
@@ -775,7 +842,7 @@ function previewReport(report) {
     <p class="warn" id="cond-warn" ${prevFull?.conditions && isStandard(prevFull.conditions) !== isStandard(cond) ? '' : 'hidden'}>Прошлый замер был в других условиях (${prevFull?.conditions ? conditionsText(prevFull.conditions) : ''}). Сравнивай такие замеры осторожно: вода и еда сдвигают вес и мышцы на 1–2 кг.</p>`;
   openSheet({
     title: 'Новый замер', right: 'Сохранить',
-    body: `<div class="card"><h2>${fmtDay(report.date)}${measurementTime(report)}${report.age ? `<span class="aside">${report.age} лет, ${num(report.heightCm, 0)} см</span>` : ''}</h2><dl class="kv">${rows}</dl>
+    body: `<div class="card"><h2>${fmtDay(report.date)}${measurementTime(report)}${profile ? `<span class="aside">${profile}</span>` : ''}</h2><dl class="kv">${rows}</dl>
       <p class="small muted" style="margin:10px 0 0">${segN ? `Сегментный анализ: ${segN} из 5 частей тела. ` : ''}${report.history.length ? `Таблица истории: ${report.history.length} ${plural(report.history.length, 'замер', 'замера', 'замеров')}, прошлые добавятся как неполные.` : ''}</p>
       ${exists ? `<p class="warn" style="margin:8px 0 0">Замер за этот день будет заменён отчётом InBody. Источник существующего замера — ${measurementSource(exists).toLowerCase()}.</p>` : ''}</div>
       <div class="card"><h2>Условия замера</h2><div id="cond">${condHtml()}</div><p class="small muted" style="margin:8px 0 0">Честно сравнивать можно только замеры в одинаковых условиях. Лучше всего утром, натощак, до тренировки.</p></div>`,
@@ -3425,9 +3492,22 @@ document.addEventListener('click', (ev) => {
     case 'clear-demo': clearDemo(); toast('Примерные данные удалены'); break;
     case 'erase': if (cloudConfig) break; confirmSheet('Стереть все данные?', 'Замеры, тренировки и питание удалятся из этого браузера. История ИИ останется. Отменить нельзя, поэтому сначала сохрани копию.', 'Стереть всё', async () => { const chats = state.aiChats; await clearState(); state = { ...L.emptyState(), aiChats: chats }; save(); go('body'); render(true); }); break;
     case 'body-metric': ui.bodyMetric = el.dataset.m; render(); break;
-    case 'seg-mode': ui.segMode = el.dataset.m; render(); break;
-    case 'measurement': measurementSheet(el.dataset.day); break;
+    case 'seg-mode': ui.segMode = el.dataset.m; render(); $('[data-act="seg-mode"][aria-pressed="true"]')?.focus({ preventScroll: true }); break;
+    case 'measurement': measurementSheet(el.dataset.day, Number(el.dataset.index)); break;
     case 'weigh-in': weighInSheet(); break;
+    case 'body-range': bodyRangeSheet(state.measurements); break;
+    case 'body-history': {
+      const details = $('.premium-more');
+      details.open = true; ui.bodyDetails = true;
+      $('#body-history-heading')?.focus();
+      break;
+    }
+    case 'body-more': {
+      const previous = ui.bodyLimit || 12;
+      ui.bodyLimit = previous + 12; render();
+      document.querySelectorAll('#body-history [data-act="measurement"]')[previous]?.focus();
+      break;
+    }
     case 'new-workout': closeSheet(); newWorkout(); break;
     case 'plan-day': planDay(el.dataset.day, el.dataset.kind, el.dataset.id); break;
     case 'gym-find': gymFind(); break;
@@ -3646,6 +3726,11 @@ document.addEventListener('input', (ev) => {
 
 // Enter в поле веса переводит на повторы, в повторах закрывает клавиатуру.
 document.addEventListener('keydown', (ev) => {
+  if (ev.target.matches?.('.body-chart-point') && (ev.key === 'Enter' || ev.key === ' ')) {
+    ev.preventDefault();
+    if (!cloudConfig || cloud?.user()) measurementSheet(ev.target.dataset.day, Number(ev.target.dataset.index));
+    return;
+  }
   if (ev.target.id === 'ai-input' && ev.key === 'Enter' && !ev.shiftKey && !ev.isComposing && matchMedia('(hover: hover)').matches) { ev.preventDefault(); aiSend(); return; }
   if (ev.key !== 'Enter' || !ev.target.dataset?.in) return;
   ev.preventDefault();

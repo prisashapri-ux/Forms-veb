@@ -27,6 +27,15 @@ test('ручное взвешивание не затирает замер InBod
   assert.deepEqual(L.mergeMeasurements([manual], [report]).list, [report]);
 });
 
+test('период замеров считается по календарным дням и включает обе границы', () => {
+  const days = ['2026-10-03', '2026-10-28', '2026-10-29', '2026-11-04'];
+  const measurements = days.map((day) => ({ day, values: {} }));
+  assert.deepEqual(L.measurementsInPeriod(measurements, 7).map((m) => m.day), ['2026-10-29', '2026-11-04']);
+  assert.deepEqual(L.measurementsInPeriod(measurements, { start: '2026-10-03', end: '2026-10-28' }).map((m) => m.day), days.slice(0, 2));
+  assert.deepEqual(L.measurementsInPeriod(measurements, { start: '2025-10-03', end: '2025-10-28' }), []);
+  assert.deepEqual(L.measurementsInPeriod(measurements, 'all'), measurements);
+});
+
 const now = new Date(1_790_000_000 * 1000);
 const daysAgo = (n) => new Date(+now - n * 86_400_000);
 const session = (ago, items) => ({ date: daysAgo(ago), exercises: items.map(([name, group, weight, reps]) => ({ name, group, sets: Array(3).fill({ weight, reps }) })) });

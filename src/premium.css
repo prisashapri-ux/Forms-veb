@@ -148,9 +148,13 @@ main.premium-view { display: block; padding-top: 0; padding-bottom: calc(90px + 
 .premium-stats { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
 .premium-stat { padding: 12px; text-align: left; color: inherit; }
 .premium-stat strong { display: block; font-size: 24px; margin: 6px 0; }
-.premium-stat em { font-size: 12px; color: var(--accent); font-style: normal; }
+.premium-stat strong small { font-size: .6em; }
+.premium-stat .delta, .body-history-value .delta { display: block; }
+.body-history-value { text-align: right; }
+.body-chart-point { cursor: pointer; }
+.body-chart-point:focus-visible .chart-target { stroke: var(--accent); stroke-width: 2; }
 .premium-graph .chart { height: 145px; margin-top: 12px; }
-.premium-graph select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-height: 44px; max-width: 104px; }
+.premium-graph select { font: inherit; color: var(--fg); background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 8px; min-height: 44px; max-width: 125px; }
 .premium-more { margin: 12px 0; }
 .premium-more > summary { display: list-item; padding: 12px 15px; min-height: 44px; cursor: pointer; color: var(--accent); font-weight: 700; }
 .premium-more > div { display: grid; gap: 16px; padding: 0 10px 10px; }
@@ -218,14 +222,12 @@ body.chat-mode.kb main.premium-view { padding-bottom: 16px; }
 .premium-view .ai-attach .x svg { width: 20px; height: 20px; }
 .premium-view #ai-input:disabled { opacity: .75; }
 .premium-view .premium-graph .chart polyline { stroke-width: 3; }
-.premium-report-arrow { color: var(--accent); font-size: 25px; }
 @media (max-width: 331px) {
   .premium-days { margin-inline: -6px; }
 }
 
 /* Wider preview layout; mobile reference remains unchanged. */
 .premium-view .premium-notice { overflow-wrap: anywhere; }
-.premium-report-arrow .premium-svg { width: 24px; height: 24px; }
 @media (min-width: 768px) {
   .app, body.chat-mode .app { max-width: 800px; }
   .tabbar { width: min(100%, 800px); }
