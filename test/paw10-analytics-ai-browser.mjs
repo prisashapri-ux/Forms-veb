@@ -131,6 +131,19 @@ try {
         return settings.activeProgram == null && workouts.some((w) => w.programID === 'machines2' &&
           dayKey(new Date(w.date)) === day && w.planned && !w.startedAt && w.exercises.length > 0);
       }, next), true);
+      await go('catalog');
+      const exercise = page.locator('[data-library-item][data-name="Жим штанги лёжа"]');
+      await exercise.click();
+      const bookmark = page.getByRole('button', { name: 'Избранное: Жим штанги лёжа' });
+      await bookmark.click();
+      await page.getByText('Добавлено в избранное', { exact: true }).waitFor();
+      await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
+      await page.getByRole('checkbox', { name: 'Только избранные' }).check();
+      assert.equal(await page.locator('[data-library-item]:visible').count(), 1);
+      await exercise.click();
+      await bookmark.click();
+      await page.getByRole('dialog').getByRole('button', { name: 'Закрыть' }).click();
+      assert.equal(await page.locator('[data-library-item]:visible').count(), 0);
     }
     assert.deepEqual(errors, []);
     await context.close();

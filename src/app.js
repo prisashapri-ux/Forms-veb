@@ -173,7 +173,7 @@ function openSheet({ title, body, left = 'Отмена', right = null, onRight =
     back.remove();
     background.forEach((node) => { node.inert = false; });
     document.body.style.overflow = '';
-    opener?.focus({ preventScroll: true });
+    (opener?.isConnected && !opener.closest('[hidden]') ? opener : $('#view'))?.focus({ preventScroll: true });
   };
   onOpen?.(back);
   if (!back.contains(document.activeElement)) back.querySelector('[data-sheet="left"]').focus({ preventScroll: true });
@@ -892,7 +892,7 @@ function viewDiary(section) {
   const mine = (state.templates || []).filter((t) => t.kind === 'gym');
   const mineHtml = `<div class="section-title">Мои тренировки</div><section class="card list thumbs">
     ${mine.map((t) => `<div class="item"><button class="item-main" data-act="tpl-start" data-id="${t.id}">${t.items[0] ? thumb(t.items[0].exercise) : `<span class="thumb">${icon.dumbbell}</span>`}<span class="grow"><span class="title"><b>${esc(t.title)}</b></span><div class="sub">${t.items.map((x) => esc(x.exercise)).join(', ')}</div>${t.items.length ? `<div class="stat-line"><span>${estText(estItems(t.items))}</span><span>${(() => { const n = t.items.reduce((a, x) => a + (x.sets || 0), 0); return `${n} ${plural(n, 'подход', 'подхода', 'подходов')}`; })()}</span></div>` : ''}</span></button>
-      <a class="text-btn" href="#build-gym-${t.id}">Изменить</a></div>`).join('')}
+      <a class="text-btn" href="#build-gym-${t.id}">Изменить</a>${favoriteButton('template', t.id, t.title)}</div>`).join('')}
     <a class="item" href="#build-gym"><span class="thumb" style="--g:var(--orange)">${icon.plus}</span><span class="grow"><span class="title">Собрать свою тренировку</span><div class="sub">Свои упражнения, подходы и повторы</div></span>${icon.chev}</a></section>`;
   const actions = `<section class="card list">
     <button class="item" data-act="new-workout"><span class="thumb" style="--g:var(--orange)">${icon.plus}</span><span class="grow title">Пустая тренировка</span>${icon.chev}</button>
@@ -1091,6 +1091,11 @@ const libraryFacet = (id, label, options, value) => options.length ? `<label>${l
   <select id="${id}"><option value="">Все</option>${options.map(([key, text]) =>
     `<option value="${esc(key)}" ${key === value ? 'selected' : ''}>${esc(text)}</option>`).join('')}</select></label>` : '';
 const uniqueOptions = (items) => [...new Set(items.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'ru')).map((item) => [item, item]);
+const libraryFavorites = (scope) => `<label><input type="checkbox" id="${scope}-favorites" ${ui[scope + 'Favorites'] ? 'checked' : ''}> Только избранные</label>`;
+const bindLibraryFavorites = (scope, filter) => {
+  $(`#${scope}-favorites`)?.addEventListener('change', (event) => { ui[scope + 'Favorites'] = event.target.checked; filter(); });
+  filter();
+};
 
 function viewGym() {
   const all = machines();
@@ -1107,8 +1112,8 @@ function viewGym() {
   const brandFacet = libraryFacet('gym-brand', 'Производитель', uniqueOptions(all.map((m) => m.brand)), ui.gymBrand);
   const filter = all.length ? `<input class="search" id="gym-q" type="search" aria-label="Найти оборудование" placeholder="Поиск: тренажёр, упражнение, мышца" value="${esc(ui.gymQ)}" autocomplete="off">
     ${libraryGroups(all.flatMap(equipmentGroups), ui.gymG, 'gym-group', `Все · ${all.length}`)}
-    ${typeFacet || brandFacet ? `<div class="library-facets">${typeFacet}${brandFacet}</div>` : ''}` : '';
-  const card = (m) => `<button class="gym-card" data-act="gym-open" data-id="${esc(m.id)}" data-library-item data-hay="${esc(hay(m))}" data-type="${esc(equipmentType(m))}" data-brand="${esc(m.brand)}">
+    ${typeFacet || brandFacet ? `<div class="library-facets">${typeFacet}${brandFacet}</div>` : ''}${libraryFavorites('gym')}` : '';
+  const card = (m) => `<button class="gym-card" data-act="gym-open" data-id="${esc(m.id)}" data-library-item data-library-favorite="${esc(favoriteKey('machine', m.id))}" data-hay="${esc(hay(m))}" data-type="${esc(equipmentType(m))}" data-brand="${esc(m.brand)}">
       <span class="pic" style="--g:${GROUP_COLOR[m.group] || 'var(--accent)'}">${m.photo ? `<img src="${m.photo}" alt="" loading="lazy">` : thumb(m.exercise)}</span>
       <b>${esc(m.name)}</b><span class="small muted">${m.exercises?.length > 1 ? `${m.exercises.length} ${plural(m.exercises.length, 'упражнение', 'упражнения', 'упражнений')}` : esc(m.exercise !== m.name ? m.exercise : L.GROUPS[m.group])}${m.brand ? ` · ${esc(m.brand)}` : ''}</span>
       ${L.machineSettingsText(m) ? `<span class="small set">${esc(L.machineSettingsText(m))}</span>` : ''}</button>`;
@@ -1124,7 +1129,7 @@ function viewGym() {
     after: () => {
       ui.gymType = $('#gym-type')?.value || '';
       ui.gymBrand = $('#gym-brand')?.value || '';
-      filterLibrary('#gym-none', ui.gymQ, ui.gymType, ui.gymBrand);
+      bindLibraryFavorites('gym', () => filterLibrary('#gym-none', ui.gymQ, ui.gymType, ui.gymBrand));
     } };
 }
 
@@ -1166,6 +1171,7 @@ function machineSheet(m, { isNew = false, found = false, tip = '' } = {}) {
     title: isNew ? 'Новый тренажёр' : m.name, left: 'Закрыть', right: 'Сохранить',
     body: `${found ? `<div class="gym-found">${icon.check} Это твой тренажёр</div>` : ''}
       ${mediaGalleryMarkup({ name: m.name, photo: m.photo, animation: MACHINE_VIDEO[m.id], reducedMotion: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches || false })}
+      ${!isNew ? `<div class="row"><b>Избранное</b>${favoriteButton('machine', m.id, m.name)}</div>` : ''}
       ${m.about || m.brand || m.ddx ? `<p class="small" style="margin:0">${m.brand ? `<b>${esc(m.brand)}</b>${m.ddx ? ` · №${esc(m.ddx)} в DDX` : ''}<br>` : m.ddx ? `<b>№${esc(m.ddx)} в DDX</b><br>` : ''}${esc(m.about || '')}</p>` : ''}
       <div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(tip || L.setupHint(m).tip)}</span></div>
       ${L.isBarMachine(m) ? `<div class="section-caption" style="margin:4px 0 -4px">Гриф</div>
@@ -1597,12 +1603,13 @@ function exerciseInfo(name, machineId) {
   const poster = machine?.photo || (video ? 'data:image/svg+xml,' + encodeURIComponent(
     figureSVG(name, group, { animate: false }).replace('<svg ', '<svg xmlns="http://www.w3.org/2000/svg" color="#8b65ce" ')
   ) : '');
-  const inLibrary = ['gym', 'catalog'].includes(route().name);
+  const inLibrary = ['gym', 'catalog'].includes(route().name) || (route().name === 'profile' && route().arg === 'favorites');
   const hist = workoutsSorted().filter((w) => w.exercises.some((e) => e.name === name)).slice(0, 5);
   openSheet({
     title: name, left: 'Закрыть',
     body: `${machine?.photo || video ? mediaGalleryMarkup({ name: machine?.name || name, photo: machine?.photo, animation: video, poster, reducedMotion: motionReduced() })
       : `<div class="hero-figure" style="--g:${GROUP_COLOR[group]}">${figureSVG(name, group, { animate: !motionReduced() })}</div>`}
+      ${ex ? `<div class="row"><b>Избранное</b>${favoriteButton('exercise', name, name)}</div>` : ''}
       ${machine ? `<div class="m-tip">${icon.spark}<span><b>Как настроить.</b> ${esc(L.setupHint(machine).tip)}${L.machineSettingsText(machine) ? ` <b>Твои уровни: ${esc(L.machineSettingsText(machine))}.</b>` : ''}</span></div>
       <button class="btn secondary block" data-act="gym-open" data-id="${esc(machine.id)}">Оборудование: ${esc(machine.name)}</button>` : ''}
       <div class="card stack"><div class="cat" style="color:${GROUP_COLOR[groupOf(name)]}">${L.GROUPS[groupOf(name)]}</div>${info ? `<div class="muted small" style="margin-top:-6px">${esc(info.muscles)}</div>` : ''}
@@ -1842,10 +1849,9 @@ function viewPrograms(selected) {
 function filterPrograms() {
   const empty = $('#program-empty');
   if (!empty) return;
-  const q = searchKey(ui.programQuery || '');
   const cards = [...document.querySelectorAll('[data-program-id]')];
   for (const card of cards) {
-    card.hidden = !searchKey(card.textContent).includes(q) || !!(ui.programFavorites && !isFavorite('program', card.dataset.programId));
+    card.hidden = !L.matchesCatalogQuery(card.textContent, ui.programQuery || '') || !!(ui.programFavorites && !isFavorite('program', card.dataset.programId));
   }
   empty.hidden = cards.some((card) => !card.hidden);
 }
@@ -1880,7 +1886,7 @@ function viewCatalog() {
     const items = state.exercises.filter((e) => e.group === g).sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     if (!items.length) return '';
     return `<section class="catalog-group" data-library-group><h2 class="section-caption">${L.GROUPS[g]}</h2><div class="card list thumbs">${items.map((e) =>
-      `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}" data-library-item data-hay="${esc([e.name, L.GROUPS[g], CATALOG[e.name]?.muscles, e.note, activityTypes[exerciseType(e)]].join(' '))}" data-type="${exerciseType(e)}">${thumb(e.name)}<span class="grow">
+      `<button class="item" data-act="exercise-info" data-name="${esc(e.name)}" data-library-item data-library-favorite="${esc(favoriteKey('exercise', e.name))}" data-hay="${esc([e.name, L.GROUPS[g], CATALOG[e.name]?.muscles, e.note, activityTypes[exerciseType(e)]].join(' '))}" data-type="${exerciseType(e)}">${thumb(e.name)}<span class="grow">
       <span class="title">${esc(e.name)}</span><span class="sub">${esc(e.note || CATALOG[e.name]?.muscles || '')}</span></span>
       ${e.isCustom ? '<span class="badge plain">своё</span>' : ''}${icon.chev}</button>`).join('')}</div></section>`;
   }).join('');
@@ -1890,18 +1896,21 @@ function viewCatalog() {
       <input id="catalog-search" type="search" value="${esc(ui.catalogQuery)}" placeholder="Название или группа мышц"></div>
       ${libraryGroups(state.exercises.map((e) => e.group), ui.catalogGroup, 'catalog-group')}
       ${facet ? `<div class="library-facets">${facet}</div>` : ''}
+      ${libraryFavorites('catalog')}
       <section class="card empty" id="catalog-empty" hidden><p role="status">Упражнения не найдены. Попробуй другое название.</p></section>${groups}`,
-    after: () => filterLibrary('#catalog-empty', ui.catalogQuery, ui.catalogType),
+    after: () => bindLibraryFavorites('catalog', () => filterLibrary('#catalog-empty', ui.catalogQuery, ui.catalogType)),
   };
 }
 
 function filterLibrary(empty, query, type, brand = '') {
   let found = false;
+  const onlyFavorites = route().name === 'gym' ? ui.gymFavorites : ui.catalogFavorites;
+  const keys = onlyFavorites ? new Set(L.cleanFavorites(state.settings.favorites)) : null;
   for (const group of document.querySelectorAll('[data-library-group]')) {
     let visible = false;
     for (const item of group.querySelectorAll('[data-library-item]')) {
       item.hidden = (type && item.dataset.type !== type) || (brand && item.dataset.brand !== brand) ||
-        !L.matchesCatalogQuery(item.dataset.hay, query);
+        (keys && !keys.has(item.dataset.libraryFavorite)) || !L.matchesCatalogQuery(item.dataset.hay, query);
       visible ||= !item.hidden;
     }
     group.hidden = !visible;
@@ -2694,7 +2703,6 @@ function viewAdvisor() {
 
 // ───────── Аналитика ─────────
 const analyticsFilter = { query: '', kind: '', group: '', machine: '', back: '#analytics', detail: '', metric: '' };
-const searchKey = (s) => String(s).normalize('NFC').toLocaleLowerCase('ru').replaceAll('ё', 'е').trim();
 const analyticsWorkouts = () => state.workouts.filter((w) => L.isCompletedWorkout(w, groupOf) && toDate(w.date).getFullYear() >= 1900);
 
 function historyRowValue(row, kind) {
@@ -2732,12 +2740,11 @@ function bindHistoryFilters(records) {
   const list = $('#history-list');
   const rows = [...list.querySelectorAll('[data-history-name]')];
   const refresh = () => {
-    const q = searchKey(analyticsFilter.query);
     const equipment = machines().find((m) => m.id === analyticsFilter.machine);
     const linked = equipment && new Set([equipment.exercise, ...(equipment.exercises || []).map((exercise) => exercise.name)]);
     for (const row of rows) {
       const { historyName: name, historyKind: kind, historyGroup: group } = row.dataset;
-      row.hidden = !searchKey(name).includes(q) || !!(analyticsFilter.kind && kind !== analyticsFilter.kind) ||
+      row.hidden = !L.matchesCatalogQuery(name, analyticsFilter.query) || !!(analyticsFilter.kind && kind !== analyticsFilter.kind) ||
         !!(analyticsFilter.group && group !== analyticsFilter.group) || !!(linked && !linked.has(name));
     }
     $('#history-empty', list).hidden = rows.some((row) => !row.hidden);
@@ -3331,9 +3338,11 @@ document.addEventListener('click', (ev) => {
       save();
       el.setAttribute('aria-pressed', String(!marked));
       if (route().name === 'programs') filterPrograms();
-      else if (route().name === 'profile' && route().arg === 'favorites' && !el.closest('.sheet')) {
+      else if (route().name === 'gym') filterLibrary('#gym-none', ui.gymQ, ui.gymType, ui.gymBrand);
+      else if (route().name === 'catalog') filterLibrary('#catalog-empty', ui.catalogQuery, ui.catalogType);
+      else if (route().name === 'profile' && route().arg === 'favorites') {
         render();
-        $('#view')?.focus({ preventScroll: true });
+        if (!el.closest('.sheet')) $('#view')?.focus({ preventScroll: true });
       }
       flush().then((saved) => {
         toast(saved ? (marked ? 'Убрано из избранного' : 'Добавлено в избранное') : 'Сохранение избранного не подтверждено.');
