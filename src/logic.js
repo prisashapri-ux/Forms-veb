@@ -553,8 +553,16 @@ export function makeBackup(state) {
       programID: w.programID ?? undefined, programDay: w.programDay ?? undefined,
       startedAt: w.startedAt && !Number.isNaN(+toDate(w.startedAt)) ? iso(w.startedAt) : undefined, finishedAt: w.finishedAt && !Number.isNaN(+toDate(w.finishedAt)) ? iso(w.finishedAt) : undefined,
       planned: w.planned ? true : undefined,
-      exercises: w.exercises.map((e, i) => ({ order: i, exerciseName: e.name, group: groupOfIn(state, e.name),
-        sets: e.sets.map((s, j) => clean({ order: j, weight: s.weight, reps: s.reps, level: s.level || undefined, count: s.count || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) })),
+      exercises: w.exercises.map((e, i) => {
+        const group = groupOfIn(state, e.name);
+        const cardio = workoutGroup(w, e, () => group) === 'cardio';
+        return { order: i, exerciseName: e.name, group, sets: e.sets.map((s, j) => clean({
+          order: j, weight: s.weight, reps: cardio ? Math.round(s.reps ?? 0) : s.reps,
+          // В старых копиях iOS поле reps хранит целое число.
+          distanceKm: cardio && finite(s.reps, 0, 1000) && !Number.isInteger(s.reps) ? s.reps : undefined,
+          level: s.level || undefined, count: s.count || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false,
+        })) };
+      }),
     })),
     food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ ...(validId(f.id) ? { id: f.id } : {}), date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal, ...foodDetails(f) })),
     // Свои тренировки из конструктора. iOS-приложение незнакомые поля пропускает.
@@ -765,10 +773,15 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
         byName.set(ex.name, ex); state.exercises.push(ex);
       }
       const cardio = !timed && byName.get(e.exerciseName).group === 'cardio';
-      return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => ({
-        weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: finite(s.reps, 0, 1000) && (cardio || Number.isInteger(s.reps)) ? s.reps : 0,
-        ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}),
-        ...(Number.isInteger(s.count) && s.count > 0 && s.count <= 1000 ? { count: s.count } : {}), isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) };
+      return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => {
+        const reps = cardio && finite(s.distanceKm, 0, 1000) ? s.distanceKm : s.reps;
+        return {
+          weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: finite(reps, 0, 1000) && (cardio || Number.isInteger(reps)) ? reps : 0,
+          ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}),
+          ...(Number.isInteger(s.count) && s.count > 0 && s.count <= 1000 ? { count: s.count } : {}),
+          isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false,
+        };
+      }) };
     });
     state.workouts.push({ id: validId(w.id) && !state.workouts.some(x => x.id === w.id) ? w.id : uid(), date: d.toISOString(), title: String(w.title || 'Тренировка'), note: String(w.note || ''),
       durationMinutes: finite(w.durationMinutes, 0, 1440) ? w.durationMinutes : null, programID: w.programID ?? null,

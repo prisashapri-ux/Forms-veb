@@ -34,7 +34,12 @@ test('дробная дистанция своего кардиотренажё�
   const state = L.emptyState();
   state.exercises.push({ name: cardio.name, group: 'cardio', isCustom: true });
   state.workouts.push({ id: 'cardio', date, finishedAt: date, title: 'Кардио', exercises: [cardio, strength] });
-  const backup = L.readBackup(JSON.stringify(L.makeBackup(state)));
+  const exported = L.makeBackup(state);
+  const [cardioRow, strengthRow] = exported.workouts[0].exercises;
+  // Старый формат iOS читает повторы как целое число. Веб-версия восстанавливает точные км.
+  assert.deepEqual(cardioRow.sets.map(({ reps, distanceKm }) => [reps, distanceKm]), [[0, undefined], [1, 1.25], [0, undefined], [3, 2.5]]);
+  assert.equal(strengthRow.sets[0].distanceKm, undefined);
+  const backup = L.readBackup(JSON.stringify(exported));
   const synchronized = materialize(project(state));
   for (const restored of [backup, synchronized]) {
     assert.deepEqual(restored.workouts[0].exercises[0].sets.map(({ reps }) => reps), [0, 1.25, 0, 2.5]);
