@@ -80,7 +80,7 @@ try {
     await page.evaluate(() => scrollTo(0, 0));
     await page.screenshot({ path: join(screenshots, 'light-active-workout.png') });
   }
-  await page.getByRole('button', { name: 'К подходу' }).click();
+  await page.getByRole('button', { name: /Следующий подход/ }).click();
   const set = page.getByRole('button', { name: 'Подход выполнен' }).first();
   assert.equal(await set.evaluate((button) => button === document.activeElement), true);
   await page.keyboard.press('Space');
@@ -104,7 +104,7 @@ try {
   await page.getByRole('dialog', { name: 'Заменить упражнение?' }).waitFor();
   await page.keyboard.press('Escape');
   assert.equal(await set.getAttribute('aria-pressed'), 'true');
-  await page.getByRole('button', { name: 'Готово' }).click();
+  await page.getByRole('button', { name: 'Завершить тренировку' }).click();
   const finish = page.locator('[data-how="drop"]');
   if (await finish.isVisible()) await finish.click();
   await go('diary-history');

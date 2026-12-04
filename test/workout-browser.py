@@ -85,7 +85,7 @@ class Workouts(unittest.TestCase):
         old = workout('legacy-draft', 'Синтетический старый черновик', [exercise('Отжимания', 0, 8)], finishedAt=None)
         self.seed([old], 'w-legacy-draft')
         self.page.get_by_role('button', name='Начать тренировку', exact=True).click()
-        expect(self.page.get_by_role('button', name='Готово')).to_be_visible()
+        expect(self.page.get_by_role('button', name='Завершить тренировку')).to_be_visible()
         saved = self.saved()
         self.assertEqual([row['id'] for row in saved], ['legacy-draft'])
         self.assertTrue(saved[0]['startedAt'])
@@ -269,6 +269,61 @@ class Workouts(unittest.TestCase):
         expect(self.page.get_by_role('button', name='Подход выполнен')).to_have_attribute('aria-pressed', 'true')
         expect(self.page.locator('#timer')).to_be_hidden()
         self.assertEqual(self.saved()[0]['exercises'][0]['sets'][0]['reps'], 8)
+
+    def test_multi_exercise_index_keeps_marks_and_next_button_opens_the_right_editor(self):
+        names = ['Отжимания', 'Жим гантелей лёжа', 'Тяга верхнего блока', 'Подтягивания',
+                 'Сгибание рук с гантелями', 'Жим гантелей сидя', 'Скручивания', 'Планка']
+        active = workout('long', 'Силовой верх',
+                         [exercise(name, 0, 8, i < 2) for i, name in enumerate(names)], startedAt=PAST)
+        self.seed([active], 'w-long')
+        index = self.page.locator('.workout-index button')
+        expect(index).to_have_count(8)
+        expect(index.nth(1)).to_contain_text('Выполнено')
+        expect(index.nth(2)).to_have_attribute('aria-pressed', 'true')
+        index.nth(6).click()
+        expect(self.page.locator('#workout-editor .name')).to_contain_text(names[6])
+        self.page.get_by_role('textbox', name='Повторы').fill('12')
+        self.page.get_by_role('button', name='Следующий подход 3/8').click()
+        expect(self.page.locator('#workout-editor .name')).to_contain_text(names[2])
+        done = self.page.get_by_role('button', name='Подход выполнен')
+        expect(done).to_be_focused()
+        done.press('Space')
+        expect(self.page.locator('#workout-progress')).to_have_attribute('value', '3')
+        self.assertEqual(self.saved()[0]['exercises'][6]['sets'][0]['reps'], 12)
+
+    def test_builder_start_saves_edited_and_reordered_template(self):
+        self.seed([], 'build-gym')
+        self.page.get_by_role('textbox', name='Название шаблона').fill('Мой силовой верх')
+        for name in ['Отжимания', 'Жим гантелей лёжа']:
+            self.page.get_by_role('button', name='Добавить упражнение').click()
+            self.page.get_by_role('searchbox', name='Найти упражнение').fill(name)
+            self.page.locator(f'[data-pick="{name}"]').click()
+        rows = self.page.locator('.builder-item')
+        expect(rows).to_have_count(2)
+        if rows.nth(1).get_attribute('open') is None:
+            rows.nth(1).locator('summary').click()
+        self.page.get_by_role('button', name='Поднять выше').click()
+        expect(self.page.locator('.builder-item summary').first).to_contain_text('Жим гантелей лёжа')
+        self.page.get_by_role('button', name='Начать тренировку').click()
+        expect(self.page.get_by_role('button', name='Завершить тренировку')).to_be_visible()
+        saved = self.saved()
+        self.assertEqual(saved[0]['title'], 'Мой силовой верх')
+        self.assertEqual([row['name'] for row in saved[0]['exercises']], ['Жим гантелей лёжа', 'Отжимания'])
+
+    def test_statistics_switches_period_without_counting_a_plan(self):
+        today = self.page.evaluate('() => new Date().toISOString()')
+        self.seed([workout('today', 'Готовая', [exercise('Отжимания', 0, 8, True)], date=today,
+                           finishedAt=today, durationMinutes=42),
+                   workout('plan', 'План', date=today, planned=True)], 'diary-stats')
+        stats = self.page.locator('.diary-statistics')
+        expect(stats).to_contain_text('1/3')
+        expect(stats).to_contain_text('42 мин')
+        expect(stats.locator('.diary-stat-days .done')).to_have_count(1)
+        self.page.get_by_role('button', name='Предыдущий период').click()
+        expect(stats).to_contain_text('0/3')
+        self.page.get_by_role('button', name='Месяц').click()
+        expect(stats).to_contain_text('42 мин')
+        expect(stats).to_contain_text('Дни тренировок')
 
     def test_today_marks_plans_and_calendar_saves_in_future_month(self):
         self.seed([], 'today')

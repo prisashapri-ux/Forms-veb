@@ -130,19 +130,19 @@ try {
     await page.getByLabel('Электронная почта').fill(user.email);
     await page.getByLabel('Пароль', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Войти', exact: true }).click();
-    await page.getByLabel('Название', { exact: true }).waitFor();
+    await page.getByLabel('Название шаблона', { exact: true }).waitFor();
   }
   await page.goto(new URL('#build-gym', base).href);
   await page.reload();
   await signInBuilder();
-  await page.getByLabel('Название', { exact: true }).fill(draftTitle);
+  await page.getByLabel('Название шаблона', { exact: true }).fill(draftTitle);
   await page.getByRole('button', { name: 'Добавить упражнение' }).click();
   await page.getByRole('searchbox', { name: 'Найти упражнение' }).fill('Отжимания');
   await page.locator('[data-pick="Отжимания"]').click();
   await page.waitForFunction(() => window.testVaultWrites.length >= 3);
   await page.reload();
   await signInBuilder();
-  assert.equal(await page.getByLabel('Название', { exact: true }).inputValue(), draftTitle);
+  assert.equal(await page.getByLabel('Название шаблона', { exact: true }).inputValue(), draftTitle);
   await page.getByText('Отжимания', { exact: true }).waitFor();
   await page.locator('main [data-act="b-save"]').click();
   await page.waitForFunction(() => window.testVaultWrites.length >= 2);

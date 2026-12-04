@@ -316,3 +316,189 @@ main.view:not(.premium-view) { gap: 14px; padding-top: 14px; }
 @media (min-width: 768px) {
   .food-macros { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
+
+/* Workout and builder surfaces from the orange Forma design. */
+body.drive-training-design {
+  --bg: #f6f1ed;
+  --card: #fffdfb;
+  --card2: #fff0e5;
+  --fg: #17191c;
+  --muted: #605853;
+  --line: #e7d9cf;
+  --track: #e9ded5;
+  --fill: #f3eae3;
+  --fill2: #e9ded5;
+  --material: #faf4ef;
+  --accent: #aa3600;
+  --accent-ink: #fff;
+  --secondary-ink: #aa3600;
+  --drive-button: #bc3900;
+  --drive-highlight: #e85600;
+  --radius: 16px;
+}
+:root[data-theme="dark"] body.drive-training-design {
+  --bg: #141517;
+  --card: #202326;
+  --card2: #38251b;
+  --fg: #f7f5f2;
+  --muted: #b7b2ae;
+  --line: #363b41;
+  --track: #363b41;
+  --fill: #2a2d31;
+  --fill2: #34383d;
+  --material: #191b1e;
+  --accent: #ff9555;
+  --secondary-ink: #ff9555;
+  --drive-highlight: #ff731c;
+  --green: #84d69d;
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) body.drive-training-design {
+    --bg: #141517;
+    --card: #202326;
+    --card2: #38251b;
+    --fg: #f7f5f2;
+    --muted: #b7b2ae;
+    --line: #363b41;
+    --track: #363b41;
+    --fill: #2a2d31;
+    --fill2: #34383d;
+    --material: #191b1e;
+    --accent: #ff9555;
+    --secondary-ink: #ff9555;
+    --drive-highlight: #ff731c;
+    --green: #84d69d;
+  }
+}
+body.drive-training-design .tabbar a.on { color: var(--accent); }
+body.drive-training-design .card { border: 1px solid var(--line); }
+body.drive-training-design .btn:not(.secondary, .ghost, .danger, .gray) {
+  background: linear-gradient(110deg, #c94300, var(--drive-button));
+  color: #fff;
+}
+body.drive-training-design .btn.secondary { color: var(--secondary-ink); }
+body.drive-training-design .done-btn.on { background: #217140; color: white; }
+body.drive-training-design .timer { color: var(--fg); }
+.drive-active-workout { gap: 12px; }
+.drive-active-workout .workout-overview { padding: 14px; gap: 12px; }
+.workout-head-metrics { display: flex; flex-wrap: wrap; gap: 6px 20px; margin-top: 8px; }
+.workout-head-metrics b { display: block; font-size: clamp(18px, 5vw, 23px); line-height: 1.15; }
+.workout-head-metrics small, .workout-progress-ring small { display: block; font-size: 11px; color: var(--muted); }
+.workout-progress-ring {
+  flex: 0 0 72px; height: 72px; border-radius: 50%; display: grid; place-items: center;
+  background: conic-gradient(var(--drive-highlight) var(--done), var(--track) var(--done));
+}
+.workout-progress-ring span { display: grid; place-content: center; text-align: center; width: 58px; height: 58px; border-radius: 50%; background: var(--card); line-height: 1.1; }
+.workout-progress-ring b { font-size: 19px; font-variant-numeric: tabular-nums; }
+.drive-active-workout #workout-progress { appearance: none; width: 100%; height: 7px; background: var(--track); border: 0; border-radius: 6px; overflow: hidden; }
+.drive-active-workout #workout-progress::-webkit-progress-bar { background: var(--track); }
+.drive-active-workout #workout-progress::-webkit-progress-value { background: var(--drive-highlight); }
+.drive-active-workout #workout-progress::-moz-progress-bar { background: var(--drive-highlight); }
+.workout-section-heading { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; }
+.workout-section-heading h2 { font-size: 20px; margin: 0; }
+.workout-section-heading span { color: var(--accent); font-weight: 700; }
+.workout-index { display: grid; gap: 5px; list-style: none; margin: 0; padding: 0; }
+.workout-index-row {
+  display: grid; grid-template-columns: auto 39px minmax(0, 1fr) 21px; align-items: center; gap: 8px; width: 100%;
+  min-height: 48px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 12px;
+  background: var(--card); color: var(--fg); text-align: left;
+}
+.workout-index-row[aria-pressed="true"] { border-color: var(--drive-highlight); background: var(--card2); }
+.workout-index-row .thumb { width: 39px; height: 36px; border-radius: 7px; }
+.workout-index-label { overflow-wrap: anywhere; }
+.workout-index-label b, .workout-index-label small { display: block; line-height: 1.25; }
+.workout-index-label small, .workout-order { color: var(--muted); }
+.workout-index-status { color: var(--accent); display: grid; place-items: center; }
+.workout-index-status.complete { color: var(--green); }
+.workout-index-status svg { width: 18px; height: 18px; }
+.workout-technique-cover {
+  width: 100%; min-height: 104px; max-height: 164px; aspect-ratio: 2.25;
+  display: grid; place-items: center; overflow: hidden; position: relative; margin-bottom: 12px;
+  background: radial-gradient(ellipse at 65% 24%, var(--card2), var(--fill2)); color: var(--accent);
+  border-radius: 12px; border: 1px solid var(--line);
+}
+.workout-technique-cover > svg { width: min(45%, 175px); height: 100%; max-height: 145px; }
+.workout-technique-cover span { display: inline-flex; align-items: center; gap: 6px; position: absolute; inset: auto 8px 8px auto; padding: 4px 8px; background: var(--card); border-radius: 8px; }
+.workout-technique-cover span svg { width: 16px; height: 16px; }
+.drive-active-workout .next-set-row { outline: 1px solid var(--drive-highlight); background: var(--card2); border-radius: 9px; }
+.drive-active-workout .ex-card .workout-primary { margin-top: 12px; }
+.drive-active-workout .workout-panel { padding-block: 0; }
+.workout-panel > summary { cursor: pointer; min-height: 44px; align-content: center; font-weight: 700; color: var(--fg); }
+.workout-panel[open] { padding-bottom: 12px; }
+body.drive-training-design .workout-finish.btn { border: 1px solid var(--accent); background: var(--card); color: var(--accent); }
+.drive-builder { gap: 12px; }
+.builder-hero { display: flex; align-items: center; gap: 12px; background: linear-gradient(115deg, var(--card2), var(--card)); }
+.builder-symbol, .builder-order {
+  display: grid; place-items: center; flex: none; background: var(--drive-button); color: #fff; font-weight: 700;
+}
+.builder-symbol { width: 52px; height: 52px; border-radius: 12px; }
+.builder-symbol svg { width: 29px; height: 29px; }
+.builder-hero .field { flex: 1; min-width: 0; }
+.builder-hero input { min-width: 0; font-weight: 700; background: var(--card); border: 1px solid var(--control-line); }
+.builder-hero h2 { margin: 0; overflow-wrap: anywhere; }
+.drive-builder .item-main { text-decoration: none; color: var(--fg); }
+.drive-builder .item-main .sub { display: block; }
+body.drive-training-design .section-nav a[aria-current], body.drive-training-design .seg button.on { color: var(--accent); }
+.builder-layout, .builder-exercises { display: grid; gap: 8px; align-items: start; min-width: 0; }
+.builder-layout .builder-parameters { margin-bottom: 4px; }
+.builder-parameters h2 { margin: 0; font-size: 15px; }
+.builder-parameters .seg { margin-top: 4px; }
+.builder-item {
+  display: block; padding: 0; background: var(--card); border: 1px solid var(--line); border-radius: 13px;
+}
+.builder-item + .builder-item { border-top: 1px solid var(--line); }
+.builder-item:focus-within { border-color: var(--accent); }
+.builder-item summary {
+  display: grid; grid-template-columns: auto 43px minmax(0, 1fr) 22px; align-items: center;
+  cursor: pointer; min-height: 55px; column-gap: 8px; padding: 6px 9px; list-style: none;
+}
+.builder-item summary::-webkit-details-marker { display: none; }
+.builder-item summary > svg { width: 20px; height: 20px; transform: rotate(90deg); }
+.builder-item[open] summary > svg { transform: rotate(-90deg); }
+.builder-item summary .thumb { width: 43px; height: 38px; border-radius: 8px; }
+.builder-order { width: 23px; height: 23px; border-radius: 6px; font-size: 13px; }
+.builder-exercise { overflow-wrap: anywhere; min-width: 0; }
+.builder-exercise small { background: var(--fill); color: var(--fg); padding: 1px 5px; border-radius: 4px; display: table; }
+.builder-item-fields { display: grid; gap: 6px; padding: 0 10px 6px; border-top: 1px solid var(--line); }
+.builder-item-fields .b-ctl { padding: 6px 0 0; flex-wrap: wrap; }
+.builder-item-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px 12px; padding-inline: 5px; }
+.builder-item-actions button, .drive-builder .stepper button, .drive-builder .reps-in input { min-height: 44px; }
+.builder-item-actions button:last-child { color: var(--danger); }
+.builder-footer { display: flex; flex-wrap: wrap; gap: 8px; }
+.builder-footer .btn { flex: 1 1 auto; }
+.builder-draft-notice { display: flex; align-items: center; gap: 9px; background: var(--card2); }
+.builder-draft-notice svg { color: var(--accent); width: 22px; height: 22px; flex: none; }
+.builder-draft-notice small { display: block; color: var(--muted); }
+@media (min-width: 768px) {
+  body[data-screen="build"] .app { max-width: 840px; }
+  .builder-layout.has-parameters { grid-template-columns: minmax(0, 2fr) minmax(250px, 1fr); gap: 16px; }
+  .builder-layout.has-parameters .builder-parameters { grid-column: 2; grid-row: 1; }
+  .builder-layout.has-parameters .builder-exercises { grid-column: 1; grid-row: 1; }
+}
+.drive-diary-stats { gap: 12px; }
+body.drive-training-design .diary-stat-period button.on { background: var(--drive-button); color: #fff; }
+.diary-stat-navigation { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: center; }
+.diary-stat-navigation .icon-btn { width: 44px; min-height: 44px; margin: 0; }
+.diary-stat-navigation .icon-btn:last-child svg { transform: rotate(180deg); }
+.diary-stat-navigation .icon-btn:disabled { opacity: .4; }
+.diary-statistics { display: grid; gap: 10px; }
+.diary-stat-values { display: grid; grid-template-columns: clamp(94px, 28vw, 130px) minmax(0, 1fr); gap: 12px; align-items: center; }
+.diary-stat-ring {
+  display: grid; place-items: center; aspect-ratio: 1; border-radius: 50%;
+  background: conic-gradient(var(--drive-highlight) var(--done), var(--track) var(--done)); padding: 8px;
+}
+.diary-stat-ring div { background: var(--card); border-radius: 50%; width: 100%; height: 100%; display: grid; place-content: center; text-align: center; line-height: 1.15; }
+.diary-stat-ring b { font-size: clamp(22px, 6vw, 34px); font-variant-numeric: tabular-nums; }
+.diary-stat-ring span { font-size: 11px; color: var(--muted); }
+.month-statistics .diary-stat-ring { background: var(--fill); }
+.diary-stat-values dl { display: grid; gap: 4px; margin: 0; }
+.diary-stat-values dl > div { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 3px 6px; padding-top: 5px; border-top: 1px solid var(--line); }
+.diary-stat-values dt { display: inline-flex; gap: 4px; align-items: center; color: var(--muted); font-size: 12px; }
+.diary-stat-values dt svg { width: 15px; height: 15px; color: var(--accent); }
+.diary-stat-values dd { margin: 0; font-weight: 700; font-variant-numeric: tabular-nums; }
+.diary-stat-days { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); padding: 6px; margin: 0; list-style: none; background: var(--fill); border-radius: 12px; }
+.diary-stat-days li { display: grid; justify-items: center; gap: 2px; color: var(--muted); font-size: 12px; }
+.diary-stat-days b { color: var(--muted); }
+.diary-stat-days .done { color: var(--green); }
+.drive-diary-stats .advisor-card { background: var(--card2); }
+.drive-diary-stats .advisor-card .cat { color: var(--accent) !important; }
