@@ -561,15 +561,28 @@ body.drive-training-design .drive-diary-stats .diary-stat-period button[aria-pre
 .premium-calorie-ring small { color:var(--muted); font-size:11px; }
 .premium-today-stats { display:grid; gap:8px; }
 .premium-today-stats a { display:grid; grid-template-columns:28px minmax(0,1fr); align-items:center; gap:1px 8px; color:inherit; text-decoration:none; padding:10px; background:var(--material); border-radius:14px; }
-.premium-today-stats .premium-svg { grid-row:span 2; color:var(--accent); }
+.premium-today-stats a > span { grid-row:span 2; color:var(--accent); }
+.premium-brand { font-style:italic; }
+.premium-hero h1 { margin-top:4px; }
+body[data-screen="today"] .premium-days { gap:4px; }
+body[data-screen="today"] .premium-day {
+  position:relative;
+  justify-content:center;
+  flex-direction:column;
+  gap:0;
+  border-radius:12px;
+  background:var(--card);
+  color:var(--fg);
+}
+.premium-day small { font-size:11px; }
+.premium-day i { position:absolute; inset:auto 0 1px; font-size:9px; font-style:normal; line-height:1; }
+body[data-screen="today"] .premium-day[aria-current="date"] { background:var(--accent); color:var(--bg); }
 .premium-today-stats b { font-size:14px; line-height:1.2; }
 .premium-today-stats small { color:var(--muted); font-size:11px; }
 .premium-profile-hero,.premium-progress-hero,.premium-library-hero { position:relative; overflow:hidden; min-height:150px; margin:0 0 14px; padding:22px; display:flex; align-items:center; background:linear-gradient(90deg,var(--card) 5%,color-mix(in srgb,var(--card) 90%,transparent) 48%,transparent 100%),url(premium-hero.jpeg) right center/auto 120% no-repeat,var(--card2); }
 .premium-profile-copy,.premium-progress-hero>div,.premium-library-hero>div { position:relative; z-index:1; max-width:68%; }
 .premium-profile-copy h2,.premium-progress-hero h2,.premium-library-hero h2 { font-size:29px; letter-spacing:-.7px; margin:4px 0; }
 .premium-profile-copy p:last-child,.premium-progress-hero p,.premium-library-hero p { color:var(--muted); font-size:13px; margin:4px 0 0; }
-.premium-profile-portrait { position:absolute; right:14px; bottom:10px; display:grid; place-items:center; width:76px; height:76px; border-radius:50%; background:var(--accent); color:#fff; }
-.premium-profile-portrait .premium-svg { width:42px; height:42px; }
 .premium-profile-stats { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin:0 0 20px; }
 .premium-profile-stats>div { min-width:0; display:flex; flex-direction:column; align-items:center; padding:12px 5px; background:var(--card); border:1px solid var(--line); border-radius:16px; }
 .premium-profile-stats b { font-size:18px; font-variant-numeric:tabular-nums; }
@@ -592,7 +605,8 @@ body.drive-training-design .drive-diary-stats .diary-stat-period button[aria-pre
 .premium-library-title { display:flex; align-items:center; justify-content:space-between; margin:0 0 8px; }
 .premium-library-title h2 { font-size:19px; }
 .premium-library-title a { color:var(--accent); font-size:12px; font-weight:700; text-decoration:none; }
-.premium-program-focus { color:#fff; min-height:148px; padding:18px; background:linear-gradient(90deg,#18191e 0%,#18191ed9 48%,#18191e2c),url(premium-workout.jpeg) right center/auto 130% no-repeat,#18191e; }
+.premium-program-focus { display:block; color:#fff; min-height:148px; padding:18px; background:linear-gradient(90deg,#18191e 0%,#18191ed9 48%,#18191e2c),url(premium-workout.jpeg) right center/auto 130% no-repeat,#18191e; }
+.premium-programs-title { margin:18px 0 12px; }
 .premium-program-focus .premium-label,.premium-program-focus p { color:#f1eeee; }
 .premium-program-focus h2 { margin:6px 0; font-size:22px; }
 .premium-program-focus .premium-primary { width:max-content; min-width:128px; padding:0 14px; min-height:40px; margin-top:10px; }

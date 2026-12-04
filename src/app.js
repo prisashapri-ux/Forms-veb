@@ -214,7 +214,7 @@ const TABS = [
   ['body', 'Прогресс', 'chart', 'body'],
   ['profile', 'Профиль', 'person', 'profile'],
 ];
-const TAB_TITLE = { today: 'Сегодня', body: 'Прогресс', diary: 'Тренировки', gym: 'Тренажёры', home: 'Дома', ai: 'ИИ-тренер', analytics: 'Динамика', food: 'Питание', profile: 'Профиль' };
+const TAB_TITLE = { today: 'Сегодня', body: 'Прогресс', diary: 'Тренировки', catalog: 'Библиотека', gym: 'Тренажёры', home: 'Дома', ai: 'ИИ-тренер', analytics: 'Динамика', food: 'Питание', profile: 'Профиль' };
 
 function render(scrollTop = false) {
   if (cloudConfig && !cloud?.user()) return;
@@ -340,18 +340,18 @@ function weeklyActivity() {
     const planned = plans.has(key);
     if (done) count++;
     return `<button class="premium-day ${done ? 'done' : planned ? 'plan' : ''}" data-act="cal-day" data-day="${key}"
-      aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}${planned ? ', есть план' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : planned ? '·' : ''}</span></button>`;
+      aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}${planned ? ', есть план' : ''}" ${key === today ? 'aria-current="date"' : ''}><small>${label}</small><b>${date.getDate()}</b><i aria-hidden="true">${done ? '✓' : planned ? '·' : ''}</i></button>`;
   }).join('');
   const detailTitle = todayWorkout?.title || (count ? 'Неделя в движении' : 'Неделя только начинается');
   const detail = todayWorkout
     ? `${todayWorkout.finishedAt ? 'Завершённая тренировка' : todayWorkout.planned ? 'Тренировка запланирована' : 'Тренировка идёт'} · ${estText(estWorkout(todayWorkout))} · ${todayWorkout.exercises.length} ${plural(todayWorkout.exercises.length, 'упражнение', 'упражнения', 'упражнений')}`
     : 'Открой календарь, чтобы выбрать день или запланировать тренировку.';
-  return `<section class="premium-week premium-card"><div class="premium-week-head"><div><span class="premium-week-kicker">${count ? 'ТВОЙ РИТМ' : 'НАЧНИ СЕГОДНЯ'}</span><h3>Активность недели</h3>
-      <p>7 дней, отметки тренировок и календарь</p></div><a class="premium-week-calendar" href="#calendar">${premiumIcon('cal')}<span>Календарь</span></a></div>
+  return { days: `<div class="premium-days" role="group" aria-label="Текущая неделя">${days}</div>`,
+    summary: `<section class="premium-week premium-card" aria-label="Активность недели">
     <div class="premium-week-summary"><div class="premium-week-ring" style="--week-progress:${count / 7 * 100}%"><b>${count}<small>/7</small></b></div>
       <div class="premium-week-count"><strong>${count} ${plural(count, 'активный день', 'активных дня', 'активных дней')}</strong><span>за эту неделю</span></div>
       <a class="premium-week-detail" href="${todayWorkout ? `#w-${encodeURIComponent(todayWorkout.id)}` : '#calendar'}"><small>Сегодня · ${fmtDay(today)}</small><b>${esc(detailTitle)}</b><span>${esc(detail)} <i aria-hidden="true">›</i></span></a></div>
-    <div class="premium-week-days-head"><h4>Текущая неделя</h4><a href="#calendar">Перейти к дню →</a></div><div class="premium-days">${days}</div></section>`;
+    </section>` };
 }
 
 function nutritionMeter(label, value, target, unit = '', color = '') {
@@ -372,21 +372,20 @@ function viewToday() {
   const { goal, targets, kcal, protein } = nutritionToday();
   const next = upcomingWorkout();
   const now = new Date();
-  const hour = now.getHours();
-  const greeting = hour < 6 ? 'Доброй ночи!' : hour < 12 ? 'Доброе утро!' : hour < 18 ? 'Добрый день!' : 'Добрый вечер!';
+  const week = weeklyActivity();
   return {
     title: 'Сегодня', premium: 'premium-hero',
-    top: `<div class="premium-brand">Форма <b>2.0</b></div>
+    top: `<div class="premium-brand">Forma <b>2.0</b></div>
       <p class="premium-date">Сегодня, ${now.toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' })}</p>
       <div class="premium-tools">${themeButton()}<a href="#calendar" aria-label="Календарь">${premiumIcon('cal')}</a></div>
-      <h1>${greeting}</h1><p class="premium-subtitle">Время для прогресса</p>`,
+      <h1>Сегодня</h1>`,
     html: `<section class="premium-card premium-today-metrics" aria-label="Сегодняшние показатели">
       <a class="premium-calorie-ring" href="#food" style="--day-progress:${Math.max(0, Math.min(100, kcal / targets.kcal * 100))}%">
         <span>${premiumIcon('chart')}</span><b>${num(kcal, 0)}</b><small>из ${num(targets.kcal, 0)} ккал</small></a>
       <div class="premium-today-stats"><a href="#food"><span>${premiumIcon('chart')}</span><b>${num(protein, 0)} г</b><small>белок</small></a>
         <a href="#profile-goal"><span>${premiumIcon('ai')}</span><b>${goalTitle(goal)}</b><small>твоя цель</small></a></div>
       </section>
-      ${demoBanner()}
+      ${week.days}${demoBanner()}
       <section class="premium-card premium-workout"><div class="premium-row">
         <span class="premium-label">${esc(next.label)}</span><a class="premium-chevron" href="${next.href}" aria-label="Подробнее о тренировке">›</a></div>
         <h2>${esc(next.title)}</h2><div class="premium-meta">
@@ -396,7 +395,7 @@ function viewToday() {
       <h3 class="premium-section">Питание сегодня</h3>
       <div class="premium-nutrition">${nutritionMeter('Калории', kcal, targets.kcal)}
         ${nutritionMeter('Белок', protein, targets.protein, ' г')}</div>
-      ${weeklyActivity()}
+      ${week.summary}
       ${premiumShortcuts([['food', 'Питание', 'chart'], ['programs', 'Программы', 'gym'], ['catalog', 'Библиотека', 'layers'], ['body', 'Прогресс', 'chart']])}`,
   };
 }
@@ -462,12 +461,10 @@ function viewProfile(section) {
   const controls = section === 'goal' ? `<section class="premium-card premium-panel"><h2>Моя цель</h2>
     <div class="seg" role="group" aria-label="Цель питания">${Object.keys(L.GOALS).map((id) =>
       `<button class="${goal === id ? 'on' : ''}" aria-pressed="${goal === id}" data-act="goal" data-g="${id}">${goalTitle(id)}</button>`).join('')}</div></section>`
-    : section === 'theme' ? `<section class="premium-card premium-panel"><h2>Оформление</h2>
-    <div class="seg" role="group" aria-label="Тема приложения">${THEMES.map(([id, label]) =>
-      `<button class="${theme === id ? 'on' : ''}" aria-pressed="${theme === id}" data-act="theme" data-theme="${id}">${label}</button>`).join('')}</div></section>` : '';
+    : '';
   return {
     ...premiumHeader('Профиль'),
-    html: `<section class="premium-card premium-profile-hero"><div class="premium-profile-copy"><p class="premium-label">FORMA 2.0</p><h2>Профиль</h2><p>Твои данные и настройки</p></div><span class="premium-profile-portrait" aria-hidden="true">${premiumIcon('person')}</span></section>
+    html: `<section class="premium-card premium-profile-hero"><div class="premium-profile-copy"><h2>Моя цель</h2><p>${goalTitle(goal)}</p></div></section>
       ${stats}
       <h3 class="premium-section">Мои данные</h3>
       <section class="premium-card premium-panel">
@@ -534,13 +531,16 @@ function viewBody() {
   }).join('');
   const points = seriesFor(ui.bodyMetric, periodMeasurements);
   const measurement = measurements.at(-1);
-  const previousWeight = measurements.filter((m) => Number.isFinite(m.values.weight)).at(-2);
-  const weightChange = measurement && previousWeight ? measurement.values.weight - previousWeight.values.weight : null;
+  const weights = seriesFor('weight', measurements);
+  const lastWeight = weights.at(-1);
+  const previousWeight = lastWeight && weights.findLast((point) => point.date < lastWeight.date);
+  const weightChange = previousWeight ? lastWeight.value - previousWeight.value : null;
   const label = ui.bodyMetric === 'weight' ? 'Динамика веса' : METRIC_INFO[ui.bodyMetric].title;
   return {
     ...premiumHeader('Прогресс'),
-    html: `${progressNav('body')}${demoBanner()}<div class="premium-stats">${stats}</div>
-      <section class="premium-card premium-progress-hero"><div><span class="premium-label">ПОСЛЕДНИЙ ЗАМЕР</span><h2>${measurement && Number.isFinite(measurement.values.weight) ? `${num(measurement.values.weight, 1)} <small>кг</small>` : 'Добавь первый замер'}</h2><p>${measurement ? `${fmtDay(measurement.day)}${weightChange == null ? '' : ` · ${weightChange > 0 ? '+' : ''}${num(weightChange, 1)} кг к предыдущему`}` : 'Данные будут отображаться здесь'}</p></div><span class="premium-progress-mark">${premiumIcon('chart')}</span></section>
+    html: `${progressNav('body')}${demoBanner()}
+      <section class="premium-card premium-progress-hero"><div><span class="premium-label">Последний вес</span><h2>${lastWeight ? `${num(lastWeight.value, 1)} <small>кг</small>` : 'Добавь замер веса'}</h2>${lastWeight ? `<p>${fmtDay(lastWeight.date)}${weightChange == null ? '' : ` · ${signed(weightChange, 1)} кг к предыдущему`}</p>` : ''}</div><span class="premium-progress-mark">${premiumIcon('chart')}</span></section>
+      <div class="premium-stats">${stats}</div>
       <section class="premium-card premium-panel premium-graph">
         <div class="premium-row"><h2>${esc(label)}</h2><select id="premium-body-period" aria-label="Период замеров">
           <option value="31" ${!ui.bodyRange && period === 31 ? 'selected' : ''}>Месяц</option><option value="7" ${!ui.bodyRange && period === 7 ? 'selected' : ''}>Неделя</option>
@@ -2174,15 +2174,19 @@ function viewPrograms(selected) {
   return {
     ...(current ? { title: current.title, top: topBack('#programs', current.title) } : premiumHeader('Тренировки')),
     trainingDesign: true,
-    html: `${current ? workoutNav('diary-program') : sectionNav('Тренировки', [['programs', 'Программы'], ['diary-templates', 'Мои тренировки'], ['build-gym', 'Конструктор']], 'programs')}${current ? '' : `<div class="field"><label for="program-query">Найти программу</label>
+    html: `${current ? workoutNav('diary-program') : sectionNav('Тренировки', [['programs', 'Программы'], ['diary-templates', 'Мои'], ['home', 'Разовые']], 'programs')}${current ? '' : `
+      <section class="premium-card premium-program-focus"><div><span class="premium-label">Активная программа</span><h2>${active ? esc(L.programById(active)?.title || 'Программа') : 'Программа не выбрана'}</h2></div>${active ? `<a class="premium-primary" href="#programs-${encodeURIComponent(active)}">Открыть программу</a>` : `<button class="premium-primary" id="program-find" type="button">Выбрать программу</button>`}</section>
+      <h2 class="premium-programs-title">Программы для тебя</h2>
+      <div class="field"><label for="program-query">Найти программу</label>
       <input id="program-query" type="search" value="${esc(ui.programQuery || '')}"></div>
       <label><input type="checkbox" id="program-favorites" ${ui.programFavorites ? 'checked' : ''}> Только избранные</label>
       <button class="text-btn" id="program-reset" type="button">Сбросить фильтры</button>
       <p id="program-empty" class="card muted" role="status" hidden>Подходящих программ нет.</p>`}
-      ${current ? '' : `<section class="premium-card premium-program-focus"><div><span class="premium-label">${active ? 'ТЕКУЩАЯ ПРОГРАММА' : 'ПЛАН ТРЕНИРОВОК'}</span><h2>${active ? esc(L.programById(active)?.title || 'Программа') : 'Пока без активной программы'}</h2><p>${active ? 'Продолжай по плану или открой программу, чтобы посмотреть дни.' : 'Выбери готовую программу или собери свою тренировку.'}</p></div>${active ? `<a class="premium-link-cta" href="#programs-${encodeURIComponent(active)}">Открыть программу</a>` : `<a class="premium-primary" href="#programs">Выбрать программу</a>`}</section>
+      ${cards}${current ? '' : `
       ${premiumShortcuts([['diary-templates', 'Мои тренировки', 'gym'], ['build-gym', 'Конструктор', 'layers'], ['home', 'Тренировка дома', 'home'], ['diary-history', 'История', 'cal']])}
-      <p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>`}${cards}`,
+      <p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>`}`,
     after() {
+      $('#program-find')?.addEventListener('click', () => $('#program-query').focus());
       $('#program-query')?.addEventListener('input', (ev) => { ui.programQuery = ev.target.value; filterPrograms(); });
       $('#program-favorites')?.addEventListener('change', (ev) => { ui.programFavorites = ev.target.checked; filterPrograms(); });
       $('#program-reset')?.addEventListener('click', () => {
@@ -2227,7 +2231,7 @@ function planProgramDay(programID, index) {
   });
 }
 
-function viewCatalog() {
+function viewCatalog(section) {
   const activityOptions = Object.entries(activityTypes).filter(([type]) => state.exercises.some((e) => exerciseType(e) === type));
   const facet = libraryFacet('catalog-type', 'Тип активности', activityOptions, ui.catalogType);
   const groups = Object.keys(L.GROUPS).map((g) => {
@@ -2240,18 +2244,18 @@ function viewCatalog() {
       ${e.isCustom ? '<span class="badge plain">своё</span>' : ''}${icon.chev}</button>`).join('')}</div></section>`;
   }).join('');
   return {
-    title: 'Упражнения', top: topBack('#diary-program', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`),
+    ...(section === 'exercises' ? { title: 'Упражнения', top: topBack('#catalog', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`) } : premiumHeader('Библиотека')),
     trainingDesign: true,
-    html: `<section class="premium-card premium-library-hero"><div><span class="premium-label">ТВОЯ БАЗА ЗНАНИЙ</span><h2>Библиотека</h2><p>Упражнения и инструменты для твоего плана</p></div></section>
+    html: `${section === 'exercises' ? '' : `<section class="premium-card premium-library-hero"><div><h2>Каталог</h2><p>Упражнения, программы и тренажёры</p></div></section>
       <div class="premium-library-grid">
-      <a class="premium-library-tile library-exercises" href="#catalog"><span>${premiumIcon('gym')}</span><b>Упражнения</b><small>${state.exercises.length} в каталоге</small></a>
+      <a class="premium-library-tile library-exercises" href="#catalog-exercises"><span>${premiumIcon('gym')}</span><b>Упражнения</b><small>${state.exercises.length} в каталоге</small></a>
       <a class="premium-library-tile library-programs" href="#programs"><span>${premiumIcon('layers')}</span><b>Программы</b><small>${L.PROGRAMS.length} готовых планов</small></a>
       <a class="premium-library-tile library-gym" href="#gym"><span>${premiumIcon('gym')}</span><b>Тренажёры</b><small>Твой зал</small></a>
       <a class="premium-library-tile library-home" href="#home"><span>${premiumIcon('home')}</span><b>Тренировки дома</b><small>Без оборудования и с ним</small></a>
       <a class="premium-library-tile library-food" href="#food"><span>${premiumIcon('chart')}</span><b>Питание</b><small>Дневник и цели</small></a>
       <a class="premium-library-tile library-progress" href="#body"><span>${premiumIcon('chart')}</span><b>Прогресс</b><small>Замеры и динамика</small></a>
       </div>
-      <div class="premium-library-title"><h2>Упражнения</h2><a href="#gym">Тренажёры →</a></div>
+      <div class="premium-library-title"><h2>Упражнения</h2><button class="text-btn" data-act="new-exercise">Добавить</button></div>`}
       ${libraryNav('catalog')}<div class="field"><label for="catalog-search">Найти упражнение</label>
       <input id="catalog-search" type="search" value="${esc(ui.catalogQuery)}" placeholder="Название или группа мышц"></div>
       ${libraryGroups(state.exercises.map((e) => e.group), ui.catalogGroup, 'catalog-group')}
