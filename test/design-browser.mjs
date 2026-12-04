@@ -43,12 +43,15 @@ try {
     state.measurements.push({ day: dayKey(earlier), isPartial: true, values: { weight: 74 } });
     state.workouts.push({ id: 'gold-workout', title: 'Синтетическая тренировка', date: earlier.toISOString(), finishedAt: earlier.toISOString(),
       exercises: [{ name: 'Жим штанги лёжа', sets: [{ weight: 60, reps: 8, isDone: true }] }] });
+    state.templates.push({ id: 'gym-template', kind: 'gym', title: 'Шаблон для проверки',
+      items: [{ exercise: 'Жим штанги лёжа', sets: 3, reps: [8, 12] }] });
     state.aiChats = [{ id: 'gold-chat', title: 'Синтетический разговор', created: Date.now(), updated: Date.now(), msgs: [{ role: 'user', text: 'Пример вопроса' }] }];
     saveState(state);
     await flush();
     return [
       'today', 'calendar', 'diary-program', 'diary', 'diary-history', 'programs', 'catalog', 'gym',
-      'home', 'plan-' + HOME[0].id, 'build-gym', 'w-gold-workout',
+      'home', 'plan-' + HOME[0].id, 'build-gym', 'build-home', 'w-gold-workout',
+      'diary-stats', 'diary-templates', 'diary-template-gym-template',
       'body', 'analytics', 'analytics-records', 'advisor', 'ex-' + encodeURIComponent('Жим штанги лёжа'),
       'food', 'food-history', 'ai', 'profile', 'profile-goal', 'profile-theme', 'settings',
     ];
