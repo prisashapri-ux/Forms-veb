@@ -2,6 +2,23 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as L from '../src/logic.js';
 
+test('поиск по каталогу принимает е и ё в обоих регистрах и в составном запросе', () => {
+  for (const query of ['ТРЕНАЖЕР', 'тренажёр', '  НОСКИ   подъем  ']) {
+    assert.equal(L.matchesCatalogQuery('Тренажёр · Подъём на носки', query), true);
+  }
+  assert.equal(L.matchesCatalogQuery('Тренажёр · Подъём на носки', 'подъем штанги'), false);
+});
+
+test('подтверждённые тип и производитель оборудования сохраняются при обмене файлами', () => {
+  const json = L.machinesFile([{ id: 'synthetic', name: 'Блочная тяга', type: '  Блочный  ', brand: '  Пример  ' }]);
+  const [machine] = L.mergeMachines([], json).machines;
+  assert.equal(machine.type, 'Блочный');
+  assert.equal(machine.brand, 'Пример');
+  const [legacy] = L.machinesFile([{ id: 'legacy', name: 'Гантели' }]).machines;
+  assert.equal(legacy.type, undefined);
+  assert.equal(legacy.brand, undefined);
+});
+
 test('невыполненные подходы не попадают в статистику и сводку ИИ', () => {
   const e = { name: 'Жим', sets: [{ weight: 50, reps: 10, isDone: true }, { weight: 80, reps: 10, isDone: false }] };
   const w = { date: '2026-11-01T12:00:00Z', exercises: [e] };
@@ -58,4 +75,18 @@ test('копия переносит историю ИИ, миниатюры и �
   assert.equal(back.aiChats[0].msgs[1].text, 'Ответ');
   assert.equal(back.aiChats[0].msgs[1].planned[0], back.workouts[0].id);
   assert.equal(L.readBackup({ version:2, measurements:[], workouts:[] }, {}, s.aiChats).aiChats.length, 1);
+});
+
+test('демо разрешено с упражнениями из базы зала, но блокируется пользовательскими данными', () => {
+  const s = L.emptyState();
+  const machine = { exercise: 'Тяга блока', exercises: [{ name: 'Жим в тренажёре' }] };
+  s.exercises.push({ name: 'Тяга блока', group: 'back', isCustom: true, note: '' });
+  s.exercises.push({ name: 'Жим в тренажёре', group: 'chest', isCustom: true, note: '' });
+  assert.equal(L.canLoadDemo(s, [machine]), true);
+  assert.equal(L.canLoadDemo(s, []), false);
+  s.exercises[0].note = 'мой вес';
+  assert.equal(L.canLoadDemo(s, [machine]), false);
+  s.exercises[0].note = '';
+  s.food.push({ id: 'synthetic-food' });
+  assert.equal(L.canLoadDemo(s, [machine]), false);
 });

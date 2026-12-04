@@ -11,7 +11,7 @@ export const GROUPS = {
 };
 
 export const METRIC_INFO = {
-  weight: { title: 'Вес', short: 'Вес', unit: 'кг', better: null, noise: 0.5, digits: 1 },
+  weight: { title: 'Вес', short: 'Вес', unit: 'кг', better: null, noise: 0.5, digits: 2 },
   muscleMass: { title: 'Мышцы', short: 'Мышцы', unit: 'кг', better: true, noise: 0.7, digits: 1 },
   fatPercent: { title: 'Жир, %', short: 'Жир, %', unit: '%', better: false, noise: 1.0, digits: 1 },
   fatMass: { title: 'Жир, кг', short: 'Жир, кг', unit: 'кг', better: false, noise: 1.0, digits: 1 },
@@ -25,6 +25,7 @@ export const METRIC_INFO = {
   score: { title: 'Оценка InBody', short: 'Оценка', unit: '', better: true, noise: null, digits: 0 },
 };
 export const PARTIAL_METRICS = ['weight', 'muscleMass', 'fatPercent'];
+export const WEIGHT_BOUNDS = [20, 350];
 
 export const SEGMENT_TITLES = {
   leftArm: 'Левая рука', rightArm: 'Правая рука', trunk: 'Торс', leftLeg: 'Левая нога', rightLeg: 'Правая нога',
@@ -80,6 +81,14 @@ export function plural(n, one, few, many) {
 // ───────── Даты (день хранится строкой YYYY-MM-DD в местном времени) ─────────
 
 export const DAY_MS = 86_400_000;
+export function isCalendarDay(key) {
+  if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key) || key.startsWith('0000-')) return false;
+  const date = new Date(`${key}T00:00:00Z`);
+  return Number.isFinite(+date) && date.toISOString().slice(0, 10) === key;
+}
+export function isMeasurementTime(time) {
+  return typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+}
 export function dayKey(d = new Date()) {
   const x = d instanceof Date ? d : new Date(d);
   return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, '0')}-${String(x.getDate()).padStart(2, '0')}`;
@@ -114,24 +123,46 @@ export function uid() {
 
 // ───────── Тренировки ─────────
 
+const CARDIO_NAMES = new Set(DEFAULT_EXERCISES.filter(([, g]) => g === 'cardio').map(([n]) => n));
+const entryGroup = (entry, group) => group ?? (CARDIO_NAMES.has(entry.name) ? 'cardio' : undefined);
+
+export function validSet(s, group) {
+  const weight = s.weight ?? 0;
+  if (!finite(weight, 0, 1000)) return false;
+  if (group === 'cardio') {
+    const distance = s.reps ?? 0;
+    return finite(distance, 0, 1000) && (weight > 0 || distance > 0);
+  }
+  return Number.isInteger(s.reps) && s.reps > 0 && s.reps <= 1000;
+}
+
 // Старые записи без флага isDone считаем выполненными, явное false — нет.
-export const workingSets = (entry) => entry.sets.filter((s) => s.isDone !== false && !s.isWarmup && (s.reps > 0 || (s.level > 0 && s.weight > 0)));
+export function workingSets(entry, group = entryGroup(entry)) {
+  return entry.sets.filter((s) => s.isDone !== false && !s.isWarmup &&
+    (validSet(s, group) || (group == null && s.level > 0 && validSet(s, 'cardio'))));
+}
+
+export const isActiveWorkout = (w) => !!(w.startedAt && !w.finishedAt && !w.planned);
+const workoutGroup = (w, entry, groupOf) => w.programID?.startsWith?.('home:') ? 'home' : entryGroup(entry, groupOf?.(entry.name));
+export function isCompletedWorkout(w, groupOf) {
+  return !w.planned && !isActiveWorkout(w) && !!w.exercises?.some((e) =>
+    e.sets.some((s) => s.isDone !== false && validSet(s, workoutGroup(w, e, groupOf))));
+}
 export const e1rm = (s) => (s.reps <= 0 ? 0 : s.reps === 1 ? s.weight : s.weight * (1 + s.reps / 30));
 export const entryVolume = (entry) => workingSets(entry).reduce((a, s) => a + s.weight * s.reps, 0);
 // У кардио в «весе» минуты, а в «повторах» километры: в тоннаж они не идут.
-const CARDIO_NAMES = new Set(DEFAULT_EXERCISES.filter(([, g]) => g === 'cardio').map(([n]) => n));
 // groupOf (необязательно) узнаёт кардио среди своих упражнений, например тренажёров из «Моего зала».
 export const workoutVolume = (w, groupOf) => w.exercises.reduce((a, e) => a + (CARDIO_NAMES.has(e.name) || groupOf?.(e.name) === 'cardio' ? 0 : entryVolume(e)), 0);
-export const workoutSetCount = (w) => w.exercises.reduce((a, e) => a + workingSets(e).length, 0);
+export const workoutSetCount = (w, groupOf) => w.exercises.reduce((a, e) => a + workingSets(e, workoutGroup(w, e, groupOf)).length, 0);
 export const bestE1rm = (entry) => Math.max(0, ...workingSets(entry).map(e1rm));
 
 /** Прошлое выполнение упражнения до даты `before` (исключая тренировку exceptId). */
-export function previousEntry(workouts, name, before, exceptId) {
+export function previousEntry(workouts, name, before, exceptId, groupOf) {
   let best = null;
   for (const w of workouts) {
-    if (w.planned || w.id === exceptId || (before && w.date >= before)) continue;
+    if (!isCompletedWorkout(w, groupOf) || w.id === exceptId || (before && w.date >= before)) continue;
     const e = w.exercises.find((x) => x.name === name);
-    if (!e || !workingSets(e).length) continue;
+    if (!e || !workingSets(e, workoutGroup(w, e, groupOf)).length) continue;
     if (!best || w.date > best.w.date) best = { w, e };
   }
   return best;
@@ -223,8 +254,8 @@ export const PROGRAMS = [
 
 export const programById = (id) => PROGRAMS.find((p) => p.id === id) || null;
 
-export function nextDay(program, workouts) {
-  const last = workouts.filter((w) => !w.planned && w.programID === program.id && w.programDay != null)
+export function nextDay(program, workouts, groupOf) {
+  const last = workouts.filter((w) => w.programID === program.id && w.programDay != null && isCompletedWorkout(w, groupOf))
     .sort((a, b) => (a.date < b.date ? 1 : -1))[0];
   return last ? (last.programDay + 1) % program.days.length : 0;
 }
@@ -240,8 +271,9 @@ export function programRange(workout, name) {
 export function workoutFromProgram(program, dayIndex, workouts, groupOf, now = new Date()) {
   const day = program.days[dayIndex];
   const date = now.toISOString();
+  const gymHistory = workouts.filter((w) => !w.programID?.startsWith?.('home:'));
   const exercises = day.items.map((item) => {
-    const prev = previousEntry(workouts, item.exercise, date);
+    const prev = previousEntry(gymHistory, item.exercise, date, undefined, groupOf);
     let plan = prev ? suggest(prev.e.sets, item.exercise, groupOf(item.exercise), item.reps)?.sets || [] : [];
     const working = plan.filter((p) => !p.isWarmup);
     if (!working.length) {
@@ -269,6 +301,18 @@ export const FOOD_PRESETS = [
   { title: 'Греческий йогурт 150 г', protein: 15, kcal: 110 }, { title: 'Рыба 150 г', protein: 26, kcal: 120 },
   { title: 'Говядина 150 г', protein: 30, kcal: 280 },
 ];
+export const MEALS = Object.freeze({
+  breakfast: 'Завтрак', lunch: 'Обед', dinner: 'Ужин', snack: 'Перекус',
+});
+
+export function foodDetails(entry) {
+  const details = Object.hasOwn(MEALS, entry.meal) ? { meal: entry.meal } : {};
+  for (const key of ['fat', 'carbs']) {
+    if (Number.isFinite(entry[key]) && entry[key] >= 0 && entry[key] <= 1000) details[key] = entry[key];
+  }
+  return details;
+}
+
 export function defaultGoal(latest) {
   return latest?.toIdealFat != null && latest.toIdealFat <= -2 ? 'cut' : 'keep';
 }
@@ -286,9 +330,9 @@ export function nutritionTargets(latest, weight, goalId) {
 const MAJOR = ['chest', 'back', 'legs', 'shoulders'];
 
 export function sessionsFrom(workouts, groupOf) {
-  return workouts.filter((w) => !w.planned).map((w) => ({
+  return workouts.filter((w) => isCompletedWorkout(w, groupOf)).map((w) => ({
     date: toDate(w.date),
-    exercises: w.exercises.map((e) => ({ name: e.name, group: groupOf(e.name), sets: workingSets(e).map((s) => (s.level ? { weight: s.weight, reps: s.reps, level: s.level } : { weight: s.weight, reps: s.reps })) })),
+    exercises: w.exercises.map((e) => ({ name: e.name, group: groupOf(e.name), sets: workingSets(e, workoutGroup(w, e, groupOf)).map((s) => (s.level ? { weight: s.weight, reps: s.reps, level: s.level } : { weight: s.weight, reps: s.reps })) })),
   })).map((s) => ({ ...s, exercises: s.exercises.filter((e) => e.sets.length) })).filter((s) => s.exercises.length).sort((a, b) => a.date - b.date);
 }
 
@@ -432,6 +476,16 @@ function bodyTips(points, sessions, now) {
 
 // ───────── Состояние и резервная копия (совместима с Backup.swift, version 2) ─────────
 
+export const validTheme = (theme) => ['system', 'light', 'dark'].includes(theme);
+
+export function cleanFavorites(value) {
+  const keys = Array.isArray(value) ? value : [];
+  return [...new Set(keys.filter((key) => typeof key === 'string' && key.length <= 120 &&
+    /^(?:program|home|template|exercise|machine):\S[^\r\n]*$/u.test(key)))].slice(0, 300);
+}
+
+export const validRestSignal = (mode) => ['both', 'sound', 'vibrate', 'silent'].includes(mode);
+
 export function emptyState() {
   return {
     measurements: [],
@@ -441,8 +495,17 @@ export function emptyState() {
     templates: [],
     machines: [],
     aiChats: [],
-    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120 },
+    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, restSignal: 'both', favorites: [] },
   };
+}
+
+/** Демо можно загрузить в пустой дневник, даже если база «Моего зала» добавила свои упражнения. */
+export function canLoadDemo(state, machines = []) {
+  if (state.measurements?.length || state.workouts?.length || state.food?.length || state.templates?.length) return false;
+  const machineExercises = new Set(machines.flatMap((m) => [m.exercise, ...(m.exercises || []).map((e) => e.name)])
+    .filter(Boolean).map((name) => String(name).toLocaleLowerCase('ru')));
+  return !(state.exercises || []).some((exercise) => exercise.note ||
+    (exercise.isCustom && !machineExercises.has(String(exercise.name).toLocaleLowerCase('ru'))));
 }
 
 // Swift .iso8601 не понимает доли секунды.
@@ -480,7 +543,8 @@ export function makeBackup(state) {
       for (const [k, s] of Object.entries(m.segmentMuscle || {})) segmentMuscle[k] = clean(s);
       for (const [k, s] of Object.entries(m.segmentFat || {})) segmentFat[k] = clean(s);
       return clean({
-        day: iso(dayDate(m.day)), localDay: m.day, isPartial: !!m.isPartial, values: { ...m.values },
+        day: iso(dayDate(m.day)), localDay: m.day, time: isMeasurementTime(m.time) ? m.time : undefined,
+        isPartial: !!m.isPartial, values: { ...m.values },
         dailyCalories: m.dailyCalories, idealWeight: m.idealWeight, toIdealWeight: m.toIdealWeight, toIdealFat: m.toIdealFat,
         toIdealMuscle: m.toIdealMuscle, age: m.age, heightCm: m.heightCm,
         extras: { ranges, segmentMuscle, segmentFat }, conditions: m.conditions || undefined, source: m.source || undefined,
@@ -489,12 +553,21 @@ export function makeBackup(state) {
     exercises: [...state.exercises].sort((a, b) => a.name.localeCompare(b.name, 'ru')).map((e) => clean({ name: e.name, group: e.group, isCustom: !!e.isCustom, note: e.note || undefined })),
     workouts: [...state.workouts].sort((a, b) => (a.date < b.date ? -1 : 1)).map((w) => clean({
       id: validId(w.id) ? w.id : undefined, date: iso(w.date), title: w.title, note: w.note || '', durationMinutes: w.durationMinutes ?? undefined,
-      programID: w.programID ?? undefined, programDay: w.programDay ?? undefined, finishedAt: w.finishedAt && !Number.isNaN(+toDate(w.finishedAt)) ? iso(w.finishedAt) : undefined,
+      programID: w.programID ?? undefined, programDay: w.programDay ?? undefined,
+      startedAt: w.startedAt && !Number.isNaN(+toDate(w.startedAt)) ? iso(w.startedAt) : undefined, finishedAt: w.finishedAt && !Number.isNaN(+toDate(w.finishedAt)) ? iso(w.finishedAt) : undefined,
       planned: w.planned ? true : undefined,
-      exercises: w.exercises.map((e, i) => ({ order: i, exerciseName: e.name, group: groupOfIn(state, e.name),
-        sets: e.sets.map((s, j) => clean({ order: j, weight: s.weight, reps: s.reps, level: s.level || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) })),
+      exercises: w.exercises.map((e, i) => {
+        const group = groupOfIn(state, e.name);
+        const cardio = workoutGroup(w, e, () => group) === 'cardio';
+        return { order: i, exerciseName: e.name, group, sets: e.sets.map((s, j) => clean({
+          order: j, weight: s.weight, reps: cardio ? Math.round(s.reps ?? 0) : s.reps,
+          // В старых копиях iOS поле reps хранит целое число.
+          distanceKm: cardio && finite(s.reps, 0, 1000) && !Number.isInteger(s.reps) ? s.reps : undefined,
+          level: s.level || undefined, count: s.count || undefined, isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false,
+        })) };
+      }),
     })),
-    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal })),
+    food: [...state.food].sort((a, b) => (a.date < b.date ? -1 : 1)).map((f) => ({ ...(validId(f.id) ? { id: f.id } : {}), date: iso(f.date), title: f.title, protein: f.protein, kcal: f.kcal, ...foodDetails(f) })),
     // Свои тренировки из конструктора. iOS-приложение незнакомые поля пропускает.
     ...(state.templates?.length ? { templates: state.templates.map(cleanTemplate).filter(Boolean) } : {}),
     ...(state.machines?.length ? { machines: state.machines.map(cleanMachine).filter(Boolean) } : {}),
@@ -518,12 +591,22 @@ export function cleanTemplate(t) {
   return { id, kind: 'gym', title, items };
 }
 
+/** Е и ё совпадают только при поиске. Имена упражнений в записях остаются ключами истории. */
+export function matchesCatalogQuery(text, query) {
+  const normalize = (value) => value.normalize('NFC').toLocaleLowerCase('ru').replaceAll('ё', 'е');
+  if (!query.trim()) return true;
+  const searchable = normalize(text);
+  return normalize(query.trim()).split(/\s+/).every((word) => searchable.includes(word));
+}
+
 /** Тренажёр из «Моего зала»: фото-миниатюра, упражнение и свои настройки (сиденье, валик). */
 export function cleanMachine(m) {
   if (!m || typeof m !== 'object') return null;
   const name = String(m.name || '').replace(/\s+/g, ' ').trim().slice(0, 60);
   if (!name) return null;
   const photo = typeof m.photo === 'string' && /^data:image\/(jpeg|png|webp);base64,[\w+/=]+$/.test(m.photo) && m.photo.length < 300000 ? m.photo : null;
+  const type = typeof m.type === 'string' ? m.type.trim().slice(0, 40) : '';
+  const brand = typeof m.brand === 'string' ? m.brand.trim().slice(0, 40) : '';
   return {
     id: typeof m.id === 'string' && /^[\w-]{1,40}$/.test(m.id) ? m.id : uid(), name,
     exercise: String(m.exercise || name).replace(/\s+/g, ' ').trim().slice(0, 60) || name,
@@ -533,7 +616,8 @@ export function cleanMachine(m) {
     ...(m.barMode === 'plates' ? { barMode: 'plates' } : {}),
     photo, created: Number.isFinite(m.created) ? m.created : Date.now(),
     ...(m.about ? { about: String(m.about).trim().slice(0, 400) } : {}),
-    ...(m.brand ? { brand: String(m.brand).trim().slice(0, 40) } : {}),
+    ...(type ? { type } : {}),
+    ...(brand ? { brand } : {}),
     ...(m.ddx ? { ddx: String(m.ddx).replace(/\D/g, '').slice(0, 6) } : {}),
     ...(Array.isArray(m.exercises) && m.exercises.length ? { exercises: m.exercises.filter((x) => x && typeof x.name === 'string' && x.name.trim()).slice(0, 30).map((x) => ({
       name: x.name.replace(/\s+/g, ' ').trim().slice(0, 80), muscle: String(x.muscle || '').trim().slice(0, 60), group: GROUPS[x.group] ? x.group : 'other',
@@ -643,6 +727,9 @@ const finite = (v, lo, hi) => typeof v === 'number' && Number.isFinite(v) && v >
 /** Читает резервную копию iOS- или веб-версии. Бросает Error с понятным текстом. */
 function backupSettings(s = {}) {
   const out = {};
+  if (Array.isArray(s.favorites)) out.favorites = cleanFavorites(s.favorites);
+  if (validRestSignal(s.restSignal)) out.restSignal = s.restSignal;
+  if (validTheme(s.theme)) out.theme = s.theme;
   if (s.activeProgram === null || typeof s.activeProgram === 'string') out.activeProgram = s.activeProgram;
   if (s.nutritionGoal === null || Object.prototype.hasOwnProperty.call(GOALS, s.nutritionGoal)) out.nutritionGoal = s.nutritionGoal;
   if (Number.isFinite(s.restSeconds) && s.restSeconds > 0 && s.restSeconds <= 3600) out.restSeconds = s.restSeconds;
@@ -666,6 +753,7 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
     for (const [k, v] of Object.entries(m.values || {})) if (METRIC_INFO[k] && finite(v, 0, 10000)) values[k] = v;
     state.measurements.push({
       day: typeof m.localDay === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(m.localDay) && dayKey(dayDate(m.localDay)) === m.localDay ? m.localDay : dayKey(d), isPartial: !!m.isPartial, values,
+      ...(isMeasurementTime(m.time) ? { time: m.time } : {}),
       dailyCalories: m.dailyCalories ?? null, idealWeight: m.idealWeight ?? null, toIdealWeight: m.toIdealWeight ?? null,
       toIdealFat: m.toIdealFat ?? null, toIdealMuscle: m.toIdealMuscle ?? null, age: m.age ?? null, heightCm: m.heightCm ?? null,
       ranges: m.extras?.ranges || {}, segmentMuscle: m.extras?.segmentMuscle || {}, segmentFat: m.extras?.segmentFat || {},
@@ -682,33 +770,53 @@ export function readBackup(json, existingSettings = {}, existingChats = []) {
   for (const w of f.workouts) {
     const d = new Date(w.date);
     if (Number.isNaN(+d)) continue;
+    const timed = typeof w.programID === 'string' && w.programID.startsWith('home:');
     const exercises = [...(w.exercises || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).filter((e) => e.exerciseName).map((e) => {
       if (!byName.has(e.exerciseName)) {
         const ex = { name: e.exerciseName, group: GROUPS[e.group] ? e.group : 'other', isCustom: true, note: '' };
         byName.set(ex.name, ex); state.exercises.push(ex);
       }
-      return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => ({
-        weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: Number.isInteger(s.reps) && s.reps >= 0 && s.reps <= 1000 ? s.reps : 0,
-        ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}), isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false })) };
+      const cardio = !timed && byName.get(e.exerciseName).group === 'cardio';
+      return { name: e.exerciseName, sets: [...(e.sets || [])].sort((a, b) => (a.order ?? 0) - (b.order ?? 0)).map((s) => {
+        const reps = cardio && finite(s.distanceKm, 0, 1000) ? s.distanceKm : s.reps;
+        return {
+          weight: finite(s.weight, 0, 1000) ? s.weight : 0, reps: finite(reps, 0, 1000) && (cardio || Number.isInteger(reps)) ? reps : 0,
+          ...(finite(s.level, 1, 100) ? { level: Math.round(s.level * 10) / 10 } : {}),
+          ...(Number.isInteger(s.count) && s.count > 0 && s.count <= 1000 ? { count: s.count } : {}),
+          isWarmup: !!s.isWarmup, isDone: !w.planned && s.isDone !== false,
+        };
+      }) };
     });
     state.workouts.push({ id: validId(w.id) && !state.workouts.some(x => x.id === w.id) ? w.id : uid(), date: d.toISOString(), title: String(w.title || 'Тренировка'), note: String(w.note || ''),
       durationMinutes: finite(w.durationMinutes, 0, 1440) ? w.durationMinutes : null, programID: w.programID ?? null,
-      programDay: Number.isInteger(w.programDay) ? w.programDay : null, finishedAt: w.finishedAt && !Number.isNaN(+new Date(w.finishedAt)) ? new Date(w.finishedAt).toISOString() : null, exercises, ...(w.planned === true ? { planned: true } : {}) });
+      programDay: Number.isInteger(w.programDay) ? w.programDay : null,
+      ...(typeof w.startedAt === 'string' && !Number.isNaN(Date.parse(w.startedAt)) ? { startedAt: new Date(w.startedAt).toISOString() } : {}), finishedAt: w.finishedAt && !Number.isNaN(+new Date(w.finishedAt)) ? new Date(w.finishedAt).toISOString() : null, exercises, ...(w.planned === true ? { planned: true } : {}) });
   }
   for (const x of f.food || []) {
     const d = new Date(x.date);
     if (Number.isNaN(+d) || !finite(x.protein, 0, 1000) || !finite(x.kcal, 0, 20000)) continue;
-    state.food.push({ id: uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal });
+    state.food.push({ id: validId(x.id) && !state.food.some((f) => f.id === x.id) ? x.id : uid(), date: d.toISOString(), title: String(x.title || 'Еда'), protein: x.protein, kcal: x.kcal, ...foodDetails(x) });
   }
   state.templates = Array.isArray(f.templates) ? f.templates.map(cleanTemplate).filter(Boolean) : [];
   state.machines = Array.isArray(f.machines) ? f.machines.map(cleanMachine).filter(Boolean).slice(0, 200) : [];
   return state;
 }
 
+export function manualMeasurement({ day, time, weight }, today = dayKey()) {
+  if (!isCalendarDay(day) || day > today) return { field: 'day', error: 'Укажи дату замера не позже сегодняшней.' };
+  if (time && !isMeasurementTime(time)) return { field: 'time', error: 'Укажи время в формате ЧЧ:ММ.' };
+  const text = String(weight ?? '').trim();
+  const kg = /^\d+(?:[.,]\d{1,2})?$/.test(text) ? Number(text.replace(',', '.')) : NaN;
+  const [min, max] = WEIGHT_BOUNDS;
+  if (!(kg >= min && kg <= max)) return { field: 'weight', error: `Укажи вес от ${min} до ${max} кг, до двух знаков после запятой.` };
+  return { measurement: { day, ...(time ? { time } : {}), values: { weight: kg }, source: 'manual', isPartial: false } };
+}
+
 /** Замер из разобранного PDF плюс неполные замеры из таблицы истории. */
 export function measurementsFromReport(report, conditions) {
   const full = {
-    day: report.date, isPartial: false, values: { ...report.values }, ranges: report.ranges,
+    day: report.date, ...(isMeasurementTime(report.time) ? { time: report.time } : {}),
+    isPartial: false, values: { ...report.values }, ranges: report.ranges,
     segmentMuscle: report.segmentMuscle, segmentFat: report.segmentFat,
     dailyCalories: report.dailyCalories, idealWeight: report.idealWeight, toIdealWeight: report.toIdealWeight,
     toIdealFat: report.toIdealFat, toIdealMuscle: report.toIdealMuscle, age: report.age, heightCm: report.heightCm,
@@ -722,18 +830,29 @@ export function measurementsFromReport(report, conditions) {
   return [full, ...partial];
 }
 
-/** Добавляет замеры: полный заменяет любой, неполный не трогает существующий. */
+/** Отчёт заменяет запись своего дня, ручной замер — только ручной, история добавляет новые даты. */
 export function mergeMeasurements(existing, incoming) {
   const map = new Map(existing.map((m) => [m.day, m]));
+  const reportDays = new Set(existing.filter((m) => m.isPartial || m.source !== 'manual').map((m) => m.day));
+  const updates = new Map();
   let added = 0;
   for (const m of incoming) {
-    const old = map.get(m.day);
-    if (!old || (!m.isPartial && (old.isPartial || old.source)) || (!m.isPartial && !old.isPartial)) {
-      if (!old) added++;
-      map.set(m.day, m);
-    }
+    const old = updates.get(m.day) || map.get(m.day);
+    if (old && (m.isPartial || (m.source === 'manual' && (reportDays.has(m.day) || old.source !== 'manual')))) continue;
+    if (!old) added++;
+    updates.set(m.day, m);
   }
-  return { list: [...map.values()].sort((a, b) => a.day.localeCompare(b.day)), added };
+  return { list: [...existing.filter((m) => !updates.has(m.day)), ...updates.values()].sort((a, b) => a.day.localeCompare(b.day)), added };
+}
+
+export function measurementsInPeriod(measurements, period) {
+  if (period === 'all') return measurements;
+  if (typeof period === 'number') {
+    if (!measurements.length) return [];
+    const cutoff = Date.parse(measurements.at(-1).day) - (period - 1) * DAY_MS;
+    return measurements.filter((m) => Date.parse(m.day) >= cutoff);
+  }
+  return measurements.filter((m) => m.day >= period.start && m.day <= period.end);
 }
 
 export const SEGMENTS_ORDER = ['leftArm', 'trunk', 'rightArm', 'leftLeg', 'rightLeg'];

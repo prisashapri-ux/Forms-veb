@@ -2,6 +2,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { build } from 'esbuild';
 
 const root = path.dirname(new URL(import.meta.url).pathname);
 const src = path.join(root, 'src');
@@ -11,6 +12,24 @@ fs.mkdirSync(path.join(dist, 'vendor'), { recursive: true });
 
 const copy = (from, to) => fs.copyFileSync(from, path.join(dist, to));
 for (const f of fs.readdirSync(src)) if (!['sw.js', 'index.html'].includes(f)) copy(path.join(src, f), f);
+const envFile = path.join(root, '.env.local');
+if (fs.existsSync(envFile)) process.loadEnvFile(envFile);
+const cloudUrl = process.env.FORMA_SUPABASE_URL;
+const cloudKey = process.env.FORMA_SUPABASE_PUBLISHABLE_KEY;
+if (cloudUrl || cloudKey) {
+  if (!/^https:\/\/[a-z0-9]{20}\.supabase\.co$/.test(cloudUrl || '') ||
+      !/^sb_publishable_[A-Za-z0-9_-]{20,}$/.test(cloudKey || '')) {
+    throw new Error('Forma cloud builds require an HTTPS Supabase URL and a publishable key.');
+  }
+  await build({
+    stdin: { contents: 'export { createClient } from "@supabase/supabase-js";', resolveDir: root },
+    outfile: path.join(dist, 'vendor/supabase.mjs'), bundle: true, format: 'esm', platform: 'browser',
+    target: 'safari15.4', minify: true, define: { 'process.env.NODE_ENV': '"production"' },
+  });
+  const catalogMachineIds = JSON.parse(fs.readFileSync(path.join(src, 'gym-base.json'), 'utf8')).machines.map((machine) => machine.id);
+  fs.writeFileSync(path.join(dist, 'cloud-config.js'), 'export default ' +
+    JSON.stringify({ url: cloudUrl, key: cloudKey, catalogMachineIds }) + ';\n');
+}
 const pdf = path.join(root, 'node_modules/pdfjs-dist/legacy/build');
 copy(path.join(pdf, 'pdf.min.mjs'), 'vendor/pdf.min.mjs');
 copy(path.join(pdf, 'pdf.worker.min.mjs'), 'vendor/pdf.worker.min.mjs');
@@ -26,11 +45,10 @@ for (const f of files.sort()) hash.update(f).update(fs.readFileSync(path.join(di
 const version = 'forma-' + hash.digest('hex').slice(0, 10);
 
 let html = fs.readFileSync(path.join(src, 'index.html'), 'utf8').replaceAll('__VERSION__', version);
-// Политика безопасности: скрипты только свои (встроенные разрешены по хешу), сеть только к своему сайту и DeepSeek.
-// Если на страницу как-то попадёт чужой код, он не сможет загрузиться или отправить ключ и данные на сторонний сервер.
+// Allow only same-origin assets and the configured HTTPS Supabase API.
 const inline = [...html.matchAll(/<script(?![^>]*\bsrc=)[^>]*>([\s\S]*?)<\/script>/g)].map((m) => `'sha256-${crypto.createHash('sha256').update(m[1]).digest('base64')}'`);
 const csp = ["default-src 'self'", `script-src 'self' ${inline.join(' ')}`, "style-src 'self' 'unsafe-inline'", "img-src 'self' data: blob:",
-  "connect-src 'self' https://api.deepseek.com", "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'none'"].join('; ');
+  `connect-src 'self'${cloudUrl ? ' ' + cloudUrl : ''}`, "worker-src 'self' blob:", "object-src 'none'", "base-uri 'self'", "form-action 'none'"].join('; ');
 html = html.replace('<meta charset="utf-8">', `<meta charset="utf-8">\n<meta http-equiv="Content-Security-Policy" content="${csp}">`);
 fs.writeFileSync(path.join(dist, 'index.html'), html);
 const list = ['./', './index.html', ...files.filter((f) => !f.endsWith('.mp4')).map((f) => './' + f)]; // видео грузятся по запросу, не в кэш установки

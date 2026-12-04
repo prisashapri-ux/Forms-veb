@@ -17,6 +17,7 @@ function niceTicks(min, max, count = 4) {
 }
 
 const digitsFor = (step) => (step >= 1 ? 0 : step >= 0.1 ? 1 : 2);
+const xmlText = (s) => String(s).replace(/[&<>\"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
 
 /**
  * Линейный график по датам.
@@ -38,7 +39,7 @@ export function lineChart(points, o = {}) {
   const X = (t) => pad.l + ((t - x0) / (x1 - x0)) * (W - pad.l - pad.r);
   const Y = (v) => pad.t + (1 - (v - lo) / (hi - lo)) * (H - pad.t - pad.b);
   const color = o.color || 'var(--accent)';
-  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${o.label || 'График'}">`;
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="${o.pointDetails ? 'group' : 'img'}" aria-label="${xmlText(o.label || 'График')}">`;
   if (o.band) {
     const y1 = Y(Math.min(o.band.max, hi)), y2 = Y(Math.max(o.band.min, lo));
     s += `<rect x="${pad.l}" y="${y1}" width="${W - pad.l - pad.r}" height="${Math.max(0, y2 - y1)}" fill="var(--band)"/>`;
@@ -48,10 +49,11 @@ export function lineChart(points, o = {}) {
     s += `<text x="${pad.l - 6}" y="${Y(t) + 3.5}" text-anchor="end" class="tick">${num(t, digitsFor(step))}</text>`;
   }
   // Подписи дат: первая и последняя, плюс середина при достаточном размахе.
-  const labelDates = [x0, x1];
-  if (points.length > 2) labelDates.splice(1, 0, (x0 + x1) / 2);
+  const sameDay = xs.every((value) => value === xs[0]);
+  const labelDates = sameDay && o.pointDetails ? [xs[0]] : [x0, x1];
+  if (points.length > 2 && labelDates.length === 2) labelDates.splice(1, 0, (x0 + x1) / 2);
   labelDates.forEach((t, i) => {
-    const anchor = i === 0 ? 'start' : i === labelDates.length - 1 ? 'end' : 'middle';
+    const anchor = labelDates.length === 1 ? 'middle' : i === 0 ? 'start' : i === labelDates.length - 1 ? 'end' : 'middle';
     s += `<text x="${X(t)}" y="${H - 6}" text-anchor="${anchor}" class="tick">${fmtDay(new Date(t), false)}</text>`;
   });
   const sorted = points.map((p, i) => ({ ...p, t: xs[i] })).sort((a, b) => a.t - b.t);
@@ -67,9 +69,12 @@ export function lineChart(points, o = {}) {
   sorted.forEach((p, i) => {
     const last = i === sorted.length - 1;
     const r = last ? 4.5 : 3;
-    s += p.partial
+    const circle = p.partial
       ? `<circle cx="${X(p.t)}" cy="${Y(p.value)}" r="${r}" fill="var(--card)" stroke="${color}" stroke-width="1.6"/>`
       : `<circle cx="${X(p.t)}" cy="${Y(p.value)}" r="${r}" fill="${color}"/>`;
+    const details = o.pointDetails?.(p);
+    s += details ? `<g class="body-chart-point" tabindex="0" role="button" aria-label="${xmlText(details.label)}" data-act="measurement" data-day="${xmlText(details.day)}" data-index="${details.index}">
+      <title>${xmlText(details.label)}</title><circle class="chart-target" cx="${X(p.t)}" cy="${Y(p.value)}" r="10" fill="transparent"/>${circle}</g>` : circle;
   });
   return s + '</svg>';
 }
