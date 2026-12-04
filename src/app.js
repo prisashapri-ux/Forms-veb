@@ -13,6 +13,7 @@ import { PULLUP_CATALOG } from './extras.js';
 import * as AI from './ai.js';
 import { openTour, tourOpen } from './tour.js';
 import { parseRoute, TAB_OF } from './navigation.js';
+import { parseAuthLink } from './auth-link.js';
 import cloudConfig from './cloud-config.js';
 import { backupLimit, project, readStableBackup } from './sync.js';
 import { decryptBackup, encryptBackup } from './vault.js';
@@ -208,9 +209,9 @@ addEventListener('hashchange', () => {
 const premiumIcon = (name) => `<svg class="premium-svg" viewBox="0 0 24 24" aria-hidden="true"><use href="premium-icons.svg#${name}"/></svg>`;
 const TABS = [
   ['today', 'Сегодня', 'home', 'today'],
-  ['diary', 'Тренировки', 'gym', 'diary-program'],
+  ['diary', 'Тренировки', 'gym', 'programs'],
+  ['library', 'Библиотека', 'layers', 'catalog'],
   ['body', 'Прогресс', 'chart', 'body'],
-  ['ai', 'ИИ', 'ai', 'ai'],
   ['profile', 'Профиль', 'person', 'profile'],
 ];
 const TAB_TITLE = { today: 'Сегодня', body: 'Прогресс', diary: 'Тренировки', gym: 'Тренажёры', home: 'Дома', ai: 'ИИ-тренер', analytics: 'Динамика', food: 'Питание', profile: 'Профиль' };
@@ -328,6 +329,7 @@ function weeklyActivity() {
   const today = dayKeyOf(now);
   const completed = new Set(doneWs().map((w) => dayKeyOf(w.date)));
   const plans = new Set(state.workouts.filter((w) => w.planned).map((w) => dayKeyOf(w.date)));
+  const todayWorkout = workoutsSorted().find((w) => dayKeyOf(w.date) === today && (w.finishedAt || w.planned || L.isActiveWorkout(w)));
   let count = 0;
   const days = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map((label, i) => {
     const date = new Date(monday);
@@ -339,8 +341,16 @@ function weeklyActivity() {
     return `<button class="premium-day ${done ? 'done' : planned ? 'plan' : ''}" data-act="cal-day" data-day="${key}"
       aria-label="${label}, ${fmtDay(key)}${done ? ', есть завершённая тренировка' : ''}${planned ? ', есть план' : ''}" ${key === today ? 'aria-current="date"' : ''}>${label}<span aria-hidden="true">${done ? '✓' : planned ? '·' : ''}</span></button>`;
   }).join('');
-  return `<section class="premium-week"><div class="premium-row"><h3>Активность недели</h3><p>${count} из 7 дней</p></div>
-    <div class="premium-days">${days}</div></section>`;
+  const detailTitle = todayWorkout?.title || (count ? 'Неделя в движении' : 'Неделя только начинается');
+  const detail = todayWorkout
+    ? `${todayWorkout.finishedAt ? 'Завершённая тренировка' : todayWorkout.planned ? 'Тренировка запланирована' : 'Тренировка идёт'} · ${estText(estWorkout(todayWorkout))} · ${todayWorkout.exercises.length} ${plural(todayWorkout.exercises.length, 'упражнение', 'упражнения', 'упражнений')}`
+    : 'Открой календарь, чтобы выбрать день или запланировать тренировку.';
+  return `<section class="premium-week premium-card"><div class="premium-week-head"><div><span class="premium-week-kicker">${count ? 'ТВОЙ РИТМ' : 'НАЧНИ СЕГОДНЯ'}</span><h3>Активность недели</h3>
+      <p>7 дней, отметки тренировок и календарь</p></div><a class="premium-week-calendar" href="#calendar">${premiumIcon('cal')}<span>Календарь</span></a></div>
+    <div class="premium-week-summary"><div class="premium-week-ring" style="--week-progress:${count / 7 * 100}%"><b>${count}<small>/7</small></b></div>
+      <div class="premium-week-count"><strong>${count} ${plural(count, 'активный день', 'активных дня', 'активных дней')}</strong><span>за эту неделю</span></div>
+      <a class="premium-week-detail" href="${todayWorkout ? `#w-${encodeURIComponent(todayWorkout.id)}` : '#calendar'}"><small>Сегодня · ${fmtDay(today)}</small><b>${esc(detailTitle)}</b><span>${esc(detail)} <i aria-hidden="true">›</i></span></a></div>
+    <div class="premium-week-days-head"><h4>Текущая неделя</h4><a href="#calendar">Перейти к дню →</a></div><div class="premium-days">${days}</div></section>`;
 }
 
 function nutritionMeter(label, value, target, unit = '', color = '') {
@@ -350,6 +360,11 @@ function nutritionMeter(label, value, target, unit = '', color = '') {
     <div class="premium-num">${num(value)}<small> / ${num(target, 0)}${unit}</small></div>
     <div class="premium-meter"><span class="premium-meter-track" aria-hidden="true"><span style="width:${Math.max(0, Math.min(100, percent))}%;${color}"></span></span><span>${percent}%</span></div>
   </a>`;
+}
+
+function premiumShortcuts(items) {
+  return `<nav class="premium-shortcuts" aria-label="Быстрые переходы">${items.map(([href, label, iconName]) =>
+    `<a href="#${href}">${premiumIcon(iconName)}<span>${label}</span></a>`).join('')}</nav>`;
 }
 
 function viewToday() {
@@ -375,8 +390,9 @@ function viewToday() {
         <span>${premiumIcon('gym')} ${next.exercises} ${plural(next.exercises, 'упражнение', 'упражнения', 'упражнений')}</span>
         </div>${next.start}</section>
       <div class="premium-nutrition">${nutritionMeter('🔥 Калории', kcal, targets.kcal)}
-        ${nutritionMeter('🍴 Белок', protein, targets.protein, ' г', '--meter-color:#ba8cf8')}</div>
-      ${weeklyActivity()}`,
+        ${nutritionMeter('🍴 Белок', protein, targets.protein, ' г', '--meter-color:#ff9555')}</div>
+      ${weeklyActivity()}
+      ${premiumShortcuts([['food', 'Питание', 'chart'], ['programs', 'Программы', 'gym'], ['catalog', 'Библиотека', 'layers'], ['body', 'Прогресс', 'chart']])}`,
   };
 }
 
@@ -1047,7 +1063,7 @@ function viewDiary(section) {
     <a class="btn secondary" href="#gym">${icon.dumbbell} Тренажёры</a>
     <a class="btn secondary" href="#build-gym">${icon.plus} Создать</a>
   </div>`;
-  return { ...premiumHeader('Тренировки'), trainingDesign: !history,
+  return { ...premiumHeader('Тренировки'), trainingDesign: true,
     html: `${workoutNav(history ? 'diary-history' : 'diary')}${demoBanner()}${history ? list : `${next}${shortcuts}${actions}${mineHtml}<section aria-labelledby="diary-stat-title"><div class="workout-section-heading"><h2 id="diary-stat-title">Статистика недели</h2><a class="text-btn" href="#diary-stats">Подробнее</a></div>${workoutStatsCard()}</section>${calendarCard()}${advisorCard()}<a class="btn secondary block" href="#catalog">Справочник упражнений</a>${list}`}` };
 }
 
@@ -1344,7 +1360,7 @@ function viewGym() {
   const files = all.length ? `<div class="section-title">Ещё</div><section class="card list">
     <button class="item" data-act="gym-export"><span class="thumb" style="--g:var(--blue)">${icon.copy}</span><span class="grow"><span class="title">Поделиться своими тренажёрами</span><div class="sub">С настройками сиденья</div></span>${icon.chev}</button>
     <button class="item" data-act="gym-import"><span class="thumb" style="--g:var(--teal)">${icon.up}</span><span class="grow"><span class="title">Загрузить из файла</span><div class="sub">Если друг поделился своими</div></span>${icon.chev}</button></section>` : '';
-  return { title: 'Тренажёры', top: topTitle('Тренажёры', '', all.length ? `${all.length} ${plural(all.length, 'тренажёр', 'тренажёра', 'тренажёров')} в зале` : ''), html: `${libraryNav('gym')}${tools}${filter}${cards}${files}`,
+  return { title: 'Тренажёры', top: topTitle('Тренажёры', '', all.length ? `${all.length} ${plural(all.length, 'тренажёр', 'тренажёра', 'тренажёров')} в зале` : ''), trainingDesign: true, html: `${libraryNav('gym')}${tools}${filter}${cards}${files}`,
     after: () => {
       ui.gymType = $('#gym-type')?.value || '';
       ui.gymBrand = $('#gym-brand')?.value || '';
@@ -2138,15 +2154,24 @@ function viewPrograms(selected) {
     ${p.id === active ? '<button class="btn secondary" data-act="set-program" data-id="">Отключить программу</button>' : `<button class="btn" data-act="set-program" data-id="${p.id}">Тренироваться по ней</button>`}
   </section>`).join('');
   return {
-    title: current?.title || 'Программы', top: topBack(current ? '#programs' : '#diary', current?.title || 'Программы'),
-    html: `${workoutNav('diary-program')}${current ? '' : `<div class="field"><label for="program-query">Найти программу</label>
+    ...(current ? { title: current.title, top: topBack('#programs', current.title) } : premiumHeader('Тренировки')),
+    trainingDesign: true,
+    html: `${current ? workoutNav('diary-program') : sectionNav('Тренировки', [['programs', 'Программы'], ['diary-templates', 'Мои тренировки'], ['build-gym', 'Конструктор']], 'programs')}${current ? '' : `<div class="field"><label for="program-query">Найти программу</label>
       <input id="program-query" type="search" value="${esc(ui.programQuery || '')}"></div>
       <label><input type="checkbox" id="program-favorites" ${ui.programFavorites ? 'checked' : ''}> Только избранные</label>
+      <button class="text-btn" id="program-reset" type="button">Сбросить фильтры</button>
       <p id="program-empty" class="card muted" role="status" hidden>Подходящих программ нет.</p>`}
-      <p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>${cards}`,
+      ${current ? '' : `<section class="premium-card premium-program-focus"><div><span class="premium-label">${active ? 'ТЕКУЩАЯ ПРОГРАММА' : 'ПЛАН ТРЕНИРОВОК'}</span><h2>${active ? esc(L.programById(active)?.title || 'Программа') : 'Пока без активной программы'}</h2><p>${active ? 'Продолжай по плану или открой программу, чтобы посмотреть дни.' : 'Выбери готовую программу или собери свою тренировку.'}</p></div>${active ? `<a class="premium-link-cta" href="#programs-${encodeURIComponent(active)}">Открыть программу</a>` : `<a class="premium-primary" href="#programs">Выбрать программу</a>`}</section>
+      ${premiumShortcuts([['diary-templates', 'Мои тренировки', 'gym'], ['build-gym', 'Конструктор', 'layers'], ['home', 'Тренировка дома', 'home'], ['diary-history', 'История', 'cal']])}
+      <p class="footnote" style="margin-top:0">Веса растут по двойной прогрессии: сначала добираешь повторы до верха диапазона во всех подходах, потом «Форма» прибавляет вес.</p>`}${cards}`,
     after() {
       $('#program-query')?.addEventListener('input', (ev) => { ui.programQuery = ev.target.value; filterPrograms(); });
       $('#program-favorites')?.addEventListener('change', (ev) => { ui.programFavorites = ev.target.checked; filterPrograms(); });
+      $('#program-reset')?.addEventListener('click', () => {
+        ui.programQuery = ''; ui.programFavorites = false;
+        $('#program-query').value = ''; $('#program-favorites').checked = false;
+        filterPrograms(); $('#program-query').focus();
+      });
       filterPrograms();
     },
   };
@@ -2198,6 +2223,7 @@ function viewCatalog() {
   }).join('');
   return {
     title: 'Упражнения', top: topBack('#diary-program', 'Упражнения', `<button class="icon-btn" data-act="new-exercise" aria-label="Своё упражнение">${icon.plus}</button>`),
+    trainingDesign: true,
     html: `${libraryNav('catalog')}<div class="field"><label for="catalog-search">Найти упражнение</label>
       <input id="catalog-search" type="search" value="${esc(ui.catalogQuery)}" placeholder="Название или группа мышц"></div>
       ${libraryGroups(state.exercises.map((e) => e.group), ui.catalogGroup, 'catalog-group')}
@@ -4213,21 +4239,18 @@ async function startCloud() {
     },
   });
   const query = new URL(location.href);
-  const invite = new URLSearchParams(query.hash.slice(1));
+  const callback = parseAuthLink(query.href);
   let message = '';
   try {
-    if (query.searchParams.has('recovery')) {
-      const code = query.searchParams.get('code');
-      const flowId = query.searchParams.get('sb_flow_id') || undefined;
+    if (callback.kind === 'recovery') {
       query.search = '';
       history.replaceState(null, '', query);
-      if (code) { await cloud.beginRecovery(code, flowId); authView = 'password'; }
+      if (callback.code) { await cloud.beginRecovery(callback.code, callback.flowId); authView = 'password'; }
       else message = 'Не удалось открыть ссылку. Запроси новую и открой её в той же вкладке.';
-    } else if (invite.get('type') === 'invite') {
-      const tokenHash = invite.get('token_hash');
+    } else if (callback.kind === 'invite') {
       query.hash = '';
       history.replaceState(null, '', query);
-      if (tokenHash) { await cloud.beginInvite(tokenHash); authView = 'invite'; }
+      if (callback.tokenHash) { await cloud.beginInvite(callback.tokenHash); authView = 'invite'; }
       else message = 'Приглашение недействительно. Обратись к администратору.';
     }
   } catch (error) {

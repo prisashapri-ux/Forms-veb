@@ -9,9 +9,9 @@ test('пустой адрес открывает «Сегодня», а знак
     assert.deepEqual(parseRoute(hash), { name: 'today', arg: '' });
   }
   for (const [name, tab] of Object.entries({
-    body: 'body', diary: 'diary', w: 'diary', programs: 'diary', catalog: 'diary',
-    home: 'diary', plan: 'diary', build: 'diary', gym: 'diary', calendar: 'today',
-    advisor: 'body', analytics: 'body', ex: 'body', ai: 'ai', food: 'today', settings: 'profile',
+    body: 'body', diary: 'diary', w: 'diary', programs: 'diary', catalog: 'library',
+    home: 'diary', plan: 'diary', build: 'diary', gym: 'library', calendar: 'today',
+    advisor: 'body', analytics: 'body', ex: 'library', ai: 'ai', food: 'today', settings: 'profile',
   })) {
     assert.equal(TAB_OF[parseRoute('#' + name).name], tab);
   }

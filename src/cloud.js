@@ -243,6 +243,9 @@ export function openCloud(config, status) {
     const redirectTo = new URL(location.pathname, location.origin);
     redirectTo.searchParams.set('recovery', '1');
     const { error } = await client.auth.resetPasswordForEmail(email, { redirectTo: redirectTo.href });
+    if (error?.status === 429 || error?.code === 'over_email_send_rate_limit') {
+      throw new CloudError('recovery-rate-limit', 'Письмо для сброса уже запрашивали недавно. Подожди немного и попробуй снова.');
+    }
     if (error) throw new CloudError('recovery', 'Не удалось запросить письмо. Повтори позже или обратись к администратору.');
   }
   async function acceptPasswordSession(user, kind) {
