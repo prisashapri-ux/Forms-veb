@@ -495,7 +495,7 @@ export function emptyState() {
     templates: [],
     machines: [],
     aiChats: [],
-    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, restSignal: 'both', favorites: [] },
+    settings: { activeProgram: null, nutritionGoal: null, restSeconds: 120, restSignal: 'both', favorites: [], palette: 'premium' },
   };
 }
 
@@ -730,6 +730,7 @@ function backupSettings(s = {}) {
   if (Array.isArray(s.favorites)) out.favorites = cleanFavorites(s.favorites);
   if (validRestSignal(s.restSignal)) out.restSignal = s.restSignal;
   if (validTheme(s.theme)) out.theme = s.theme;
+  if (['premium', 'energy', 'balance'].includes(s.palette)) out.palette = s.palette;
   if (s.activeProgram === null || typeof s.activeProgram === 'string') out.activeProgram = s.activeProgram;
   if (s.nutritionGoal === null || Object.prototype.hasOwnProperty.call(GOALS, s.nutritionGoal)) out.nutritionGoal = s.nutritionGoal;
   if (Number.isFinite(s.restSeconds) && s.restSeconds > 0 && s.restSeconds <= 3600) out.restSeconds = s.restSeconds;

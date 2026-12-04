@@ -27,6 +27,7 @@ function cleanSetting(id, value) {
   if (id === 'nutritionGoal') return Object.hasOwn(GOALS, value) ? value : null;
   if (id === 'restSeconds') return Number.isInteger(value) && value >= 1 && value <= 3600 ? value : 120;
   if (id === 'theme') return validTheme(value) ? value : undefined;
+  if (id === 'palette') return ['premium', 'energy', 'balance'].includes(value) ? value : 'premium';
   if (id === 'tourDone') return typeof value === 'boolean' || typeof value === 'string' && !Number.isNaN(Date.parse(value)) ? value : undefined;
 }
 
