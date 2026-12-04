@@ -438,7 +438,7 @@ body.drive-training-design .workout-finish.btn { border: 1px solid var(--accent)
 .builder-hero h2 { margin: 0; overflow-wrap: anywhere; }
 .drive-builder .item-main { text-decoration: none; color: var(--fg); }
 .drive-builder .item-main .sub { display: block; }
-body.drive-training-design .section-nav a[aria-current], body.drive-training-design .seg button.on { color: var(--accent); }
+body.drive-training-design .app .section-nav a[aria-current], body.drive-training-design .app .seg button.on { color: var(--accent); }
 .builder-layout, .builder-exercises { display: grid; gap: 8px; align-items: start; min-width: 0; }
 .builder-layout .builder-parameters { margin-bottom: 4px; }
 .builder-parameters h2 { margin: 0; font-size: 15px; }
@@ -476,7 +476,7 @@ body.drive-training-design .section-nav a[aria-current], body.drive-training-des
   .builder-layout.has-parameters .builder-exercises { grid-column: 1; grid-row: 1; }
 }
 .drive-diary-stats { gap: 12px; }
-body.drive-training-design .diary-stat-period button.on { background: var(--drive-button); color: #fff; }
+body.drive-training-design .drive-diary-stats .diary-stat-period button[aria-pressed="true"] { background: var(--drive-button); color: #fff; }
 .diary-stat-navigation { display: flex; align-items: center; justify-content: space-between; gap: 6px; text-align: center; }
 .diary-stat-navigation .icon-btn { width: 44px; min-height: 44px; margin: 0; }
 .diary-stat-navigation .icon-btn:last-child svg { transform: rotate(180deg); }
